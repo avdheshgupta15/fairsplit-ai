@@ -492,12 +492,13 @@
   async function live(me, before, hear) {
     const from = Date.now();
     while (rec === me && !me.over) {
-      await new Promise(ok => setTimeout(ok, 1500 + (Date.now() - from) / 10));
+      await new Promise(ok => setTimeout(ok, 800 + (Date.now() - from) / 12));
       if (rec !== me || me.over) return;
       // A miss here is harmless: the full recording is read once more at the end.
-      const got = await hear().catch(() => null);
+      const got = await hear().catch(() => { me.slow = true; });
       if (rec !== me || me.over) return;
-      if (got) { words[me.key] = join(before, got); render(); }
+      if (got) { me.slow = false; words[me.key] = join(before, got); }
+      if (got || me.slow) render();
     }
   }
   async function heard(key, before, spoken) {
@@ -519,26 +520,47 @@
       live(me, before, async () => { if (!spoken || spoken === done) return ''; const now = spoken, { text } = await api({ kind: 'english', text: now }); done = now; return text; });
       return render();
     }
-    if (!navigator.mediaDevices || !window.MediaRecorder) { errors[key] = 'This browser can’t record. Please type instead.'; return render(); }
+    const Sound = window.AudioContext || window.webkitAudioContext;
+    if (!navigator.mediaDevices || !Sound) { errors[key] = 'This browser can’t record. Please type instead.'; return render(); }
+    // Made inside the tap, because iPhones only start sound after a tap.
+    const ctx = new Sound();
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { errors[key] = 'The mic is blocked. Allow it in your browser, or type instead.'; return render(); }
-    const type = ['audio/webm', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t)) || '', r = new MediaRecorder(stream, { audioBitsPerSecond: 32000, ...(type && { mimeType: type }) }), bits = [];
-    const sound = () => new Promise(ok => { const f = new FileReader(); f.onload = () => ok({ kind: 'voice', type: r.mimeType, data: f.result.split(',')[1] }); f.readAsDataURL(new Blob(bits, { type: r.mimeType })); });
-    const stop = setTimeout(() => r.state === 'recording' && r.stop(), 60000);
-    const me = rec = { key, stop: () => r.state === 'recording' && r.stop() };
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { ctx.close(); errors[key] = 'The mic is blocked. Allow it in your browser, or type instead.'; return render(); }
+    if (rec) { stream.getTracks().forEach(t => t.stop()); return ctx.close(); }
+    ctx.resume();
+    // Plain sound (WAV) can be read at any moment in every browser. A half-finished MediaRecorder file can't.
+    const from = ctx.createMediaStreamSource(stream), tap = ctx.createScriptProcessor(4096, 1, 1), bits = [];
+    tap.onaudioprocess = ev => bits.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+    from.connect(tap); tap.connect(ctx.destination);
+    const sound = () => new Promise(ok => { const f = new FileReader(); f.onload = () => ok({ kind: 'voice', type: 'audio/wav', data: f.result.split(',')[1] }); f.readAsDataURL(new Blob([wav(bits, ctx.sampleRate)])); });
     let last = '';
-    r.ondataavailable = ev => bits.push(ev.data);
-    r.onstop = async () => {
-      me.over = true; clearTimeout(stop); stream.getTracks().forEach(t => t.stop()); rec = { key, reading: true, stop() {} }; render();
+    const me = rec = { key, stop: async () => {
+      if (me.over) return;
+      me.over = true; clearTimeout(limit); tap.disconnect(); from.disconnect(); stream.getTracks().forEach(t => t.stop()); ctx.close(); rec = { key, reading: true, stop() {} }; render();
       try {
         const { text } = await api(await sound());
         if (!text) throw new Error('I didn’t hear anything. Please try again.');
         errors[key] = '';
         await heard(key, before, text);
       } catch (err) { errors[key] = err.message; rec = null; render(); }
-    };
-    errors[key] = ''; r.start(1000); render();
+    } };
+    const limit = setTimeout(me.stop, 60000);
+    errors[key] = ''; render();
     live(me, before, async () => { if (!bits.length) return ''; const { text, english } = await api({ ...await sound(), live: true, last }); last = text; return english; });
+  }
+  // 16,000 samples a second, one channel: small, and enough for speech.
+  function wav(bits, rate) {
+    const step = Math.max(1, rate / 16000), all = new Float32Array(bits.reduce((n, b) => n + b.length, 0));
+    bits.reduce((at, b) => (all.set(b, at), at + b.length), 0);
+    const n = Math.floor(all.length / step), v = new DataView(new ArrayBuffer(44 + n * 2)), put = (at, t) => [...t].forEach((c, k) => v.setUint8(at + k, c.charCodeAt(0)));
+    put(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); put(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    const hz = Math.round(rate / step); v.setUint32(24, hz, true); v.setUint32(28, hz * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); put(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let k = 0; k < n; k++) {
+      const a = Math.floor(k * step), b = Math.max(a + 1, Math.floor((k + 1) * step));
+      let t = 0; for (let m = a; m < b; m++) t += all[m] || 0;
+      v.setInt16(44 + k * 2, Math.max(-1, Math.min(1, t / (b - a))) * 32767, true);
+    }
+    return v;
   }
 
   // ---------- Pieces of screen ----------
@@ -699,7 +721,7 @@
   const foot = cut => Object.keys(cut.shares).map(i => `${NAME[i]} ${rs(cut.shares[i], curOf(draft))}`).join(' · ');
   const waiting = key => (busy[busyKey(key)] ? '<div class="msg ai"><small>Splitwise AI</small><div class="bub dots" aria-label="Reading"><span></span><span></span><span></span></div></div>' : '') + (errors[key] && !rec ? `<p class="err" role="alert">${esc(errors[key])}</p>${canRetry(key) ? `<div>${btn('retry', 'Try again', 'plain', `data-key="${key}"`)}</div>` : ''}` : '');
   const canRetry = key => { const [e, tab] = where(); return key === keyOf(e, tab) && IDS.includes((tab === 'shared' ? e.room : myTalk(e)).at(-1)?.from); };
-  const write = (key, hint) => { const on = rec?.key === key; return `<div class="write">${on ? `<small role="status">${rec.reading ? 'Turning your voice into English…' : 'Listening… speak any language. The English appears as you talk. Tap the red button when done.'}</small>` : ''}<form data-act="send"><button type="button" class="round ${on && !rec.reading ? 'rec' : ''}" data-act="mic" data-key="${key}" aria-label="${on ? 'Stop' : 'Speak'}" ${busy[busyKey(key)] || rec?.reading ? 'disabled' : ''}>${ic(on && !rec.reading ? 'stop' : 'mic')}</button><textarea data-in="words" data-key="${key}" aria-label="Message" maxlength="800" ${on ? 'readonly' : ''} placeholder="${on ? '' : hint}">${esc(words[key] || '')}</textarea><button class="round go" aria-label="Send" ${busy[busyKey(key)] || on ? 'disabled' : ''}>${ic('send')}</button></form></div>`; };
+  const write = (key, hint) => { const on = rec?.key === key; return `<div class="write">${on ? `<small role="status">${rec.reading ? 'Turning your voice into English…' : rec.slow ? 'Listening… live English isn’t working right now. It will appear after you tap the red button.' : 'Listening… speak any language. The English appears as you talk. Tap the red button when done.'}</small>` : ''}<form data-act="send"><button type="button" class="round ${on && !rec.reading ? 'rec' : ''}" data-act="mic" data-key="${key}" aria-label="${on ? 'Stop' : 'Speak'}" ${busy[busyKey(key)] || rec?.reading ? 'disabled' : ''}>${ic(on && !rec.reading ? 'stop' : 'mic')}</button><textarea data-in="words" data-key="${key}" aria-label="Message" maxlength="800" ${on ? 'readonly' : ''} placeholder="${on ? '' : hint}">${esc(words[key] || '')}</textarea><button class="round go" aria-label="Send" ${busy[busyKey(key)] || on ? 'disabled' : ''}>${ic('send')}</button></form></div>`; };
 
   function bubbles(e, msgs, tab) {
     return msgs.map((m, n) => {
