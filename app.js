@@ -107,11 +107,11 @@
     const key = keyOf(e, mode);
     busy[busyKey(key)] = true; errors[key] = ''; save(); render(true);
     try {
-      const prop = open(e) ? e.dispute.prop : null, real = msgs.filter(m => m.from !== 'sys' && m.text);
+      const prop = open(e) ? e.dispute.prop : null, made = mode === 'adding' && msgs.findLast(m => m.card)?.card, real = msgs.filter(m => m.from !== 'sys' && m.text);
       const raw = await api({
         kind: 'talk', mode, speaker: NAME[me], people: crew(e).map(i => NAME[i]), lang: S.lang,
         expense: { cur: curOf(e), title: e.title, total: e.total / 100, paidBy: NAME[e.paidBy], addedBy: NAME[e.addedBy || S.me], date: when(e.date || Date.now()), acceptedBy: (e.accepted || []).map(i => NAME[i]), markedPaid: inRupees(e.paid || {}), raisedBy: e.dispute ? NAME[e.dispute.raiser] : '', yetToAgree: e.dispute?.status === 'open' && e.dispute.prop ? e.dispute.prop.need.filter(i => !e.dispute.prop.yes.includes(i)).map(i => NAME[i]) : [], how: e.how, shares: mode === 'adding' ? null : inRupees(e.shares), items: itemsOut(e.items), status: e.dispute ? { open: 'conflict open', agreed: 'everyone agreed on this split', kept: 'not agreed, old split kept' }[e.dispute.status] : '' },
-        proposal: prop && { ...(prop.half && { kind: 'middle option: people who only tasted an item pay half of an equal share for it' }), shares: inRupees(prop.shares), items: itemsOut(prop.items), people_who_agreed: prop.yes.map(i => NAME[i]) },
+        proposal: made ? { items: itemsOut(made.items) } : prop && { ...(prop.half && { kind: 'middle option: people who only tasted an item pay half of an equal share for it' }), shares: inRupees(prop.shares), items: itemsOut(prop.items), people_who_agreed: prop.yes.map(i => NAME[i]) },
         messages: real.map(m => ({ from: m.from === 'ai' ? 'AI' : NAME[m.from], text: m.text })),
       });
       receive(e, mode, msgs, raw, me);
@@ -430,14 +430,16 @@
 
   async function readPhoto(file) {
     const key = keyOf(draft, 'adding'), bill = draft, me = S.me;
-    busy[busyKey(key)] = true; errors[key] = ''; render(true);
+    busy[busyKey(key)] = 'Reading your bill. This takes about 5 seconds.'; errors[key] = ''; render(true);
+    const slow = setTimeout(() => { busy[busyKey(key)] = 'Still reading. Big photos and slow internet take longer.'; render(true); }, 9000);
     try {
       const pic = await createImageBitmap(file).catch(() => { throw new Error('That photo can’t be opened. Try a JPG or a screenshot.'); });
       const k = Math.min(1, 1600 / Math.max(pic.width, pic.height)), c = document.createElement('canvas');
       c.width = pic.width * k; c.height = pic.height * k;
       c.getContext('2d').drawImage(pic, 0, 0, c.width, c.height);
-      const out = await api({ kind: 'photo', image: c.toDataURL('image/jpeg', 0.85) });
-      const got = (out.items || []).map(i => item(String(i.name).slice(0, 60), i.price, [], i.kind === 'extra' ? 'extra' : 'item'));
+      const out = await api({ kind: 'photo', image: c.toDataURL('image/jpeg', 0.7) });
+      // Subtotal and total lines are not things people bought.
+      const got = (out.items || []).filter(i => !/^\W*(sub|grand|net|gross|bill)?[\s-]*total\b/i.test(i.name)).map(i => item(String(i.name).slice(0, 60), i.price, [], i.kind === 'extra' ? 'extra' : 'item'));
       if (!out.readable || !got.length) throw new Error('I couldn’t read a bill in that photo. Try again, or just type what was bought.');
       const sum = got.reduce((t, i) => t + paise(i.price || 0), 0);
       bill.items = got;
@@ -446,9 +448,9 @@
       if (!bill.title) bill.title = Checks.hide(out.title || 'Bill');
       const off = bill.total - sum;
       const m = c => rs(c, curOf(bill)), wrongTotal = typed && off && printed === sum;
-      myTalk(bill, me).push({ from: 'ai', text: `I read ${got.length} lines from the bill. Please check them.${!off ? '' : wrongTotal ? ` This bill is ${m(sum)}, but you typed ${m(bill.total)}. Which one is right?` : ` They come to ${m(sum)}, but the total is ${m(bill.total)}. Please check the prices.`}${wrongTotal ? '' : ' Who had what?'}`, sofar: got, ...(wrongTotal && { offer: sum }), choices: wrongTotal ? [] : ['Everyone shared everything'] });
+      myTalk(bill, me).push({ from: 'ai', text: `I read ${got.length} lines from the bill. Please check them.${!off ? '' : wrongTotal ? ` This bill is ${m(sum)}, but you typed ${m(bill.total)}. Which one is right?` : ` They come to ${m(sum)}, but the total is ${m(bill.total)}. Please check the prices.`}${wrongTotal ? '' : ' Who had what?'}`, sofar: got, ...(wrongTotal ? { offer: sum } : { start: !off }) });
     } catch (err) { errors[key] = err.message; }
-    busy[busyKey(key)] = false; render(true);
+    clearTimeout(slow); busy[busyKey(key)] = false; render(true);
   }
   // The photo and the typed total differ, so the person picks. The app never changes it by itself.
   function fixTotal(keep) {
@@ -456,7 +458,14 @@
     if (!m?.offer) return;
     if (!keep) draft.total = m.offer;
     delete m.offer;
-    myTalk(draft).push(keep ? { from: 'ai', text: `OK, the total stays ${rs(draft.total, curOf(draft))}. What else was on the bill, and who had what?` } : { from: 'ai', text: `Done. The total is now ${rs(draft.total, curOf(draft))}. Who had what?`, choices: ['Everyone shared everything'] });
+    myTalk(draft).push(keep ? { from: 'ai', text: `OK, the total stays ${rs(draft.total, curOf(draft))}. What else was on the bill, and who had what?` } : { from: 'ai', text: `Done. The total is now ${rs(draft.total, curOf(draft))}. Who had what?`, start: true });
+    render(true);
+  }
+  // Both choices are plain sums, so the app does them without the AI.
+  function fromBill(pick) {
+    const all = crew(draft).map(id => ({ id, parts: 1 })), items = draft.items.map(i => ({ ...i, who: i.kind === 'extra' ? [] : all })), cut = splitItems(draft.total, items, crew(draft)), talk = myTalk(draft);
+    talk.push({ from: S.me, text: pick ? 'Not equal. I will choose who had what.' : 'Split equally' });
+    talk.push(cut.ok ? { from: 'ai', text: pick ? 'Tap a name to take that person off an item. The shares below change as you tap.' : 'Everyone shared everything, so the bill is split equally.', card: { total: draft.total, items, shares: cut.shares, lines: cut.lines, note: '', state: 'draft', own: true, pick } } : { from: 'ai', text: 'I couldn’t read every price. Please type the missing price, and who had what.' });
     render(true);
   }
   // The sample bill fits the bill you are adding: same kind of things, same total.
@@ -715,11 +724,11 @@
       const m = MODES[draft.mode], had = draft.mode === 'had', cut = draftSplit();
       const line = i => draft.mode === 'equal' ? `<button class="row" data-act="tick" data-v="${i}" aria-pressed="${!!draft.values.equal[i]}">${face(i)}<span class="mid">${NAME[i]}</span><span class="${draft.values.equal[i] ? 'get' : 'soft'}">${draft.values.equal[i] ? ic('tick') : 'Not included'}</span></button>` : `<div class="row">${face(i)}<span class="mid">${NAME[i]}</span><span>${{ exact: CURRENCIES[curOf(draft)][0], adjust: '+ ' + CURRENCIES[curOf(draft)][0] }[draft.mode] || ''}<input class="num" inputmode="decimal" aria-label="${NAME[i]}" data-in="val" data-v="${i}" placeholder="0" value="${esc(draft.values[draft.mode][i] ?? '')}">${{ percent: ' %', shares: ' share(s)' }[draft.mode] || ''}</span></div>`;
       return top(`<button class="round" data-act="back" aria-label="Close">${ic('x')}</button>`, 'Split options', `<button class="round go" data-act="back" aria-label="Done">${ic('tick')}</button>`) + `<div class="scroll ${had ? 'chat' : ''}"><div><label class="row">${face(draft.paidBy)}<span class="mid">Paid by</span><select data-act="payer">${crew(draft).map(i => `<option value="${i}" ${i === draft.paidBy ? 'selected' : ''}>${who(i)}</option>`).join('')}</select></label><div class="mid-text block"><b class="h split-h">${m[1]}</b><br>${m[2]}</div><div class="modes" style="margin-top:0">${Object.entries(MODES).map(([k, x]) => `<button class="${k === 'had' ? 'ai' : ''}" data-act="mode" data-v="${k}" aria-label="${x[1]}" aria-pressed="${k === draft.mode}">${x[0]}</button>`).join('')}</div></div>
-      ${had ? `<div class="msg ai"><small>Splitwise AI</small><div class="bub">${draft.total ? `${esc(draft.title) || 'This bill'} is ${rs(draft.total, curOf(draft))}. ` : ''}What was bought, for how much, and who had what? Type, speak, or add a photo of the bill.</div></div><div class="picks"><button data-act="photo">${ic('cam')}Bill photo <span class="chip pro">PRO</span></button><button data-act="sample">Try a sample bill</button></div><p class="small">Cover any phone or card numbers first. The PRO label shows our idea; it is free in this demo.</p><input type="file" accept="image/*" hidden data-in="file">${bubbles(draft, myTalk(draft), 'adding')}${waiting(keyOf(draft, 'adding'))}` : crew(draft).map(line).join('')}</div>${had ? write(keyOf(draft, 'adding'), 'Ravi had only water…') : `<div class="foot" id="foot">${cut.ok ? foot(cut) : `<span class="soft">${cut.why}</span>`}</div>`}`;
+      ${had ? `<div class="msg ai"><small>Splitwise AI</small><div class="bub">${draft.total ? `${esc(draft.title) || 'This bill'} is ${rs(draft.total, curOf(draft))}. ` : ''}What was bought, for how much, and who had what? Type, speak, or add a photo of the bill.</div></div><div class="picks"><button data-act="photo">${ic('cam')}Bill photo <span class="chip pro">PRO</span></button><button data-act="sample">Try a sample bill</button></div><p class="small">Cover any phone or card numbers first. The PRO label shows our idea; it is free in this demo.</p><input type="file" accept="image/*" hidden data-in="file">${bubbles(draft, myTalk(draft), 'adding')}${waiting(keyOf(draft, 'adding'))}` : crew(draft).map(line).join('')}</div>${had ? write(keyOf(draft, 'adding'), 'Type who had what…') : `<div class="foot" id="foot">${cut.ok ? foot(cut) : `<span class="soft">${cut.why}</span>`}</div>`}`;
     },
   };
   const foot = cut => Object.keys(cut.shares).map(i => `${NAME[i]} ${rs(cut.shares[i], curOf(draft))}`).join(' · ');
-  const waiting = key => (busy[busyKey(key)] ? '<div class="msg ai"><small>Splitwise AI</small><div class="bub dots" aria-label="Reading"><span></span><span></span><span></span></div></div>' : '') + (errors[key] && !rec ? `<p class="err" role="alert">${esc(errors[key])}</p>${canRetry(key) ? `<div>${btn('retry', 'Try again', 'plain', `data-key="${key}"`)}</div>` : ''}` : '');
+  const waiting = key => (busy[busyKey(key)] ? '<div class="msg ai"><small>Splitwise AI</small><div class="bub dots" aria-label="Reading"><span></span><span></span><span></span></div>' + (typeof busy[busyKey(key)] === 'string' ? `<p class="small" role="status">${busy[busyKey(key)]}</p>` : '') + '</div>' : '') + (errors[key] && !rec ? `<p class="err" role="alert">${esc(errors[key])}</p>${canRetry(key) ? `<div>${btn('retry', 'Try again', 'plain', `data-key="${key}"`)}</div>` : ''}` : '');
   const canRetry = key => { const [e, tab] = where(); return key === keyOf(e, tab) && IDS.includes((tab === 'shared' ? e.room : myTalk(e)).at(-1)?.from); };
   const write = (key, hint) => { const on = rec?.key === key; return `<div class="write">${on ? `<small role="status">${rec.reading ? 'Turning your voice into English…' : rec.slow ? 'Listening… live English isn’t working right now. It will appear after you tap the red button.' : 'Listening… speak any language. The English appears as you talk. Tap the red button when done.'}</small>` : ''}<form data-act="send"><button type="button" class="round ${on && !rec.reading ? 'rec' : ''}" data-act="mic" data-key="${key}" aria-label="${on ? 'Stop' : 'Speak'}" ${busy[busyKey(key)] || rec?.reading ? 'disabled' : ''}>${ic(on && !rec.reading ? 'stop' : 'mic')}</button><textarea data-in="words" data-key="${key}" aria-label="Message" maxlength="800" ${on ? 'readonly' : ''} placeholder="${on ? '' : hint}">${esc(words[key] || '')}</textarea><button class="round go" aria-label="Send" ${busy[busyKey(key)] || on ? 'disabled' : ''}>${ic('send')}</button></form></div>`; };
 
@@ -729,8 +738,9 @@
       const ai = m.from === 'ai', me = m.from === S.me, last = n === msgs.length - 1;
       const picks = last && m.choices?.length && !busy[busyKey(keyOf(e, tab))] ? `<div class="picks">${m.choices.map(t => `<button data-act="pick" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : '';
       const sofar = m.sofar?.length ? `<div class="card"><h3>So far</h3>${m.sofar.map(i => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${esc(i.name)}${i.who.length ? ` <small>${list(i.who.map(w => NAME[w.id]))}</small>` : ''}</span><span>${i.price == null ? 'price?' : rs(paise(i.price), curOf(e))}</span></div>`).join('')}</div>` : '';
+      const start = m.start && last && !busy[busyKey(keyOf(e, tab))] ? `<div class="start"><b>How should we split it?</b>${btn('bill', 'Not equal: choose who had what', 'go', 'data-v="pick"')}${btn('bill', 'Split equally', 'plain')}<p class="small">Or type or speak below. Example: “${NAME[crew(e).find(i => i !== S.me)]} didn’t have ${esc(((e.items || []).find(i => i.kind !== 'extra')?.name || 'pizza').toLowerCase())}”.</p></div>` : '';
       const offer = m.offer && last ? `<div class="picks">${btn('total', `Change my total to ${rs(m.offer, curOf(e))}`, 'plain')}${btn('total', `Keep ${rs(e.total, curOf(e))}`, 'plain', 'data-v="keep"')}</div>` : '';
-      return `<div class="msg ${ai ? 'ai' : ''} ${me ? 'me' : ''} ${m.card || sofar ? 'wide' : ''}"><small>${ai ? 'Splitwise AI' : who(m.from)}</small>${m.text ? `<div class="bub">${esc(m.text)}${m.meaning ? `<span class="mean">Means: ${esc(m.meaning)}</span>` : ''}</div>` : ''}${m.card ? card(e, m.card, tab, n) : ''}${sofar}${picks}${offer}</div>`;
+      return `<div class="msg ${ai ? 'ai' : ''} ${me ? 'me' : ''} ${m.card || sofar ? 'wide' : ''}"><small>${ai ? 'Splitwise AI' : who(m.from)}</small>${m.text ? `<div class="bub">${esc(m.text)}${m.meaning ? `<span class="mean">Means: ${esc(m.meaning)}</span>` : ''}</div>` : ''}${m.card ? card(e, m.card, tab, n) : ''}${sofar}${picks}${start}${offer}</div>`;
     }).join('');
   }
   function card(e, c, tab, n) {
@@ -746,11 +756,12 @@
     } else if (adding) acts = `<div class="btns" style="margin:0">${btn('use', 'Use this split', 'go', `data-n="${n}"`)}</div>`;
     else if (!sh && live) acts = `<div><small>The others will read:</small><div class="said">${esc(c.note)}</div></div><div class="btns" style="margin:0">${btn('raise', 'Raise conflict', 'go', `data-n="${n}"`)}</div><p class="small">Not right? Fix it above, or just tell me.</p>`;
     else if (!sh) acts = '<p class="small">Sent to everyone on this bill.</p>';
-    return `<div class="card"><h3>${adding ? 'New split' : sh && !live ? 'Suggested split' : 'New split, if people agree'}</h3><table><tr><th>Who</th>${adding || before(crew(e)[0]) == null ? '' : '<th>Now</th>'}<th>${adding ? 'Share' : 'New'}</th></tr>${crew(e).map(i => `<tr><td>${NAME[i]}<span class="why">${reason(p.lines[i], e)}</span></td>${adding || before(i) == null ? '' : `<td class="soft">${rs(before(i), curOf(e))}</td>`}<td><b>${rs(p.shares[i], curOf(e))}</b></td></tr>`).join('')}</table>
+    const rows = sh || !live ? '' : `${p.items.map((i, k) => `<div class="item"><div><span>${esc(i.name)}</span><span>${rs(paise(i.price), curOf(e))}</span></div>${i.kind === 'extra' ? '<small>Shared by what each person had</small>' : `<div class="tog">${crew(e).map(q => `<button data-act="tog" data-n="${n}" data-k="${k}" data-v="${q}" aria-pressed="${i.who.some(w => w.id === q)}">${NAME[q]}</button>`).join('')}</div>`}</div>`).join('')}`;
+    return `<div class="card">${c.pick && rows ? `<h3>Who had what?</h3>${rows}` : ''}<h3>${adding ? 'New split' : sh && !live ? 'Suggested split' : 'New split, if people agree'}</h3><table><tr><th>Who</th>${adding || before(crew(e)[0]) == null ? '' : '<th>Now</th>'}<th>${adding ? 'Share' : 'New'}</th></tr>${crew(e).map(i => `<tr><td>${NAME[i]}<span class="why">${reason(p.lines[i], e)}</span></td>${adding || before(i) == null ? '' : `<td class="soft">${rs(before(i), curOf(e))}</td>`}<td><b>${rs(p.shares[i], curOf(e))}</b></td></tr>`).join('')}</table>
     ${p.total !== e.total && e.total && !adding ? `<p>The bill total would change from ${rs(e.total, curOf(e))} to ${rs(p.total, curOf(e))}.</p>` : ''}
     ${p.half ? '' : tastes(p.items).map(i => `<p class="small">${list(i.tasted.map(id => NAME[id]))} only tasted ${esc(i.name)}, so it isn’t in their share.</p>`).join('')}
-    ${quotes.length ? `<div class="said">${quotes.map(i => `<div>${i.by ? NAME[i.by] + ' said: ' : ''}<q>${esc(i.words)}</q>${i.meaning ? `<span class="mean">Means: ${esc(i.meaning)}</span>` : ''}</div>`).join('')}</div>` : '<p class="small">This is the AI’s reading. Please check it.</p>'}
-    ${!sh && live ? `<details ${c.fix ? 'open' : ''}><summary data-act="fix" data-n="${n}">Fix who had what</summary>${p.items.map((i, k) => `<div class="item"><div><span>${esc(i.name)}</span><span>${rs(paise(i.price), curOf(e))}</span></div>${i.kind === 'extra' ? '<small>Shared by what each person had</small>' : `<div class="tog">${crew(e).map(q => `<button data-act="tog" data-n="${n}" data-k="${k}" data-v="${q}" aria-pressed="${i.who.some(w => w.id === q)}">${NAME[q]}</button>`).join('')}</div>`}</div>`).join('')}</details>` : ''}${acts}</div>`;
+    ${quotes.length ? `<div class="said">${quotes.map(i => `<div>${i.by ? NAME[i.by] + ' said: ' : ''}<q>${esc(i.words)}</q>${i.meaning ? `<span class="mean">Means: ${esc(i.meaning)}</span>` : ''}</div>`).join('')}</div>` : c.own ? '' : '<p class="small">This is the AI’s reading. Please check it.</p>'}
+    ${!sh && live && !c.pick ? `<details ${c.fix ? 'open' : ''}><summary data-act="fix" data-n="${n}">Fix who had what</summary>${rows}</details>` : ''}${acts}</div>`;
   }
 
   // Which expense and chat the screen is showing.
@@ -805,6 +816,7 @@
     raise: d => { const [e] = where(); raise(e, myTalk(e)[d.n].card); }, agree: () => { const [e] = where(); agree(e); save(); render(true); }, keep: () => { const [e] = where(); keepOld(e); save(); render(true); },
     middle: () => { const [e] = where(); if (!busy[e.id + 'shared']) { middle(e); save(); render(true); } }, side: () => $('.write textarea').focus(),
     use: d => { const c = myTalk(draft)[d.n].card; draft.total = c.total; stack.pop(); save(); say('Split ready. Tap ✓ to add the bill.'); },
+    bill: d => fromBill(d.v === 'pick'),
     total: d => fixTotal(d.v === 'keep'),
     fix: d => { const [e] = where(), c = myTalk(e)[d.n].card; c.fix = !c.fix; },
     tog: d => {

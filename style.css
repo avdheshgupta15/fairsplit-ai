@@ -204,3 +204,4 @@ div.pro{background:linear-gradient(#6a3fa5,#40117a);border-radius:18px;padding:2
 .says{margin:0 0 14px 60px;font-size:14px;color:var(--soft)}.says.white{color:#e6e8ec}.newc.lilac .spot{color:var(--lilac)}.newc .chip{font:600 12px Montserrat,sans-serif;letter-spacing:.5px}
 .newc:disabled{color:#7d828b}.newc.danger{color:#e58fa3}.under-row{margin:0 0 8px 60px}
 .toast{pointer-events:none}.newc:disabled{opacity:1}
+.start{display:grid;gap:8px;margin-top:4px}
