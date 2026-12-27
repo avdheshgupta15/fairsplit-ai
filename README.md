@@ -77,7 +77,7 @@ A form with tick boxes can split items too. But everyone must fill it in, item b
 ## Privacy
 
 - Bills and chats stay in the visitor's own browser.
-- Words, voice and bill photos are sent to OpenAI only to be read.
+- Words, voice and bill photos are sent to OpenAI only to be read. While you speak, the voice is sent every few seconds so the English can appear live.
 - Phone, card and UPI numbers in typed text are hidden before they are sent. Photos and voice are sent as they are, so cover any numbers first and don’t say them aloud.
 
 ## Try it

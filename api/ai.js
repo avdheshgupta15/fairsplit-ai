@@ -3,12 +3,12 @@
 const { talkMessages, englishMessages, summaryMessages, SUMMARY, TALK, BILL, BILL_RULES, ENGLISH } = require('../lib/prompt.js');
 
 const BASE = () => process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
-const PER_HOUR = 80;
+const PER_HOUR = 80, LIVE_PER_HOUR = 400; // Live voice sends many small requests, so it is counted apart.
 const seen = new Map(); // A light brake kept in memory. The real limit is the OpenAI budget.
 
-function tooMany(ip) {
+function tooMany(ip, most) {
   const now = Date.now(), recent = (seen.get(ip) || []).filter(t => now - t < 3600e3);
-  if (recent.length >= PER_HOUR) return true;
+  if (recent.length >= most) return true;
   recent.push(now);
   if (seen.size > 5000) seen.clear();
   seen.set(ip, recent);
@@ -49,14 +49,19 @@ module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST' || !sameSite(req)) return fail(403, 'bad_request');
   if (!process.env.OPENAI_API_KEY) return fail(503, 'no_key');
-  if (tooMany(String(req.headers['x-forwarded-for'] || '').split(',')[0].trim())) return fail(429, 'busy');
-  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const b = req.body && typeof req.body === 'object' ? req.body : {}, ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const live = b.kind === 'voice' && b.live === true;
+  if (live ? tooMany('live ' + ip, LIVE_PER_HOUR) : tooMany(ip, PER_HOUR)) return fail(429, 'busy');
   try {
     let out = null;
     if (b.kind === 'talk') { const m = talkMessages(b); if (m) out = await complete(m, 'who_had_what', TALK); }
     else if (b.kind === 'english') { const m = englishMessages(b); if (m) out = await complete(m, 'english', ENGLISH); }
     else if (b.kind === 'summary') { const m = summaryMessages(b); if (m) out = await complete(m, 'summary', SUMMARY); }
-    else if (b.kind === 'voice') out = await voice(b);
+    else if (b.kind === 'voice') {
+      out = await voice(b);
+      // While someone is still speaking: the English so far, only when there are new words.
+      if (out && live) { const m = out.text !== b.last && englishMessages(out); out.english = m ? (await complete(m, 'english', ENGLISH)).text : ''; }
+    }
     else if (b.kind === 'photo' && typeof b.image === 'string' && b.image.length < 4e6 && /^data:image\/(jpeg|png);base64,/.test(b.image))
       out = await complete([{ role: 'developer', content: BILL_RULES }, { role: 'user', content: [{ type: 'image_url', image_url: { url: b.image } }] }], 'bill', BILL);
     return out ? res.status(200).json(out) : fail(400, 'bad_request');
