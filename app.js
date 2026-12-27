@@ -161,15 +161,17 @@
         msg.text = !shared ? `That gives the same split as now, so nothing would change. If something on the bill wasn’t yours, tell me what you had.`
           : me === e.dispute.raiser ? `${NAME[me]}, that is the same as the old split. You can tap “Take it back”, or tell us what you had.`
           : `${NAME[me]} sees it differently and feels the old split is right. ${NAME[e.dispute.raiser]}, what do you say?`;
-        if (shared) e.dispute.waiting = me === e.dispute.raiser ? [me] : [e.dispute.raiser];
+        if (shared) { e.dispute.asked = null; e.dispute.waiting = me === e.dispute.raiser ? [me] : [e.dispute.raiser]; }
       } else if (shared && total === prop.total && same(cut.shares, prop.shares) && tasteKey(items) === tasteKey(prop.items)) {
         action = 'answer';
+        e.dispute.asked = null;
         msg.text = 'That matches the new split above. Please tap Agree if it looks right to you.';
       } else {
         const card = { total, items, shares: cut.shares, lines: cut.lines, note: clean(raw.note) || `${NAME[me]} says this split isn’t right and explained what they had.` };
         if (shared) {
           const d = e.dispute, v = prop.v + 1;
           d.prop = { ...card, v, need: needYes(e, card.shares, d.raiser), yes: [] };
+          d.asked = null;
           d.waiting = [...d.prop.need];
           msg.card = { v };
         } else msg.card = { ...card, state: 'draft' };
@@ -178,9 +180,14 @@
     if (action === 'ask') {
       msg.choices ??= (raw.choices || []).slice(0, 5).map(String);
       if (mode === 'adding') msg.sofar = items.filter(i => i.price != null || i.who.length);
-      if (shared) { const to = crew(e).filter(i => (raw.ask_who || []).includes(NAME[i])); e.dispute.waiting = to.length ? to : others(e, me); }
+      // While a question is open the split may still change, so nobody can agree to it yet.
+      if (shared) { const to = crew(e).filter(i => (raw.ask_who || []).includes(NAME[i])); e.dispute.waiting = e.dispute.asked = to.length ? to : others(e, me); }
     }
-    if (shared && (action === 'answer' || action === 'quiet')) e.dispute.waiting = others(e, me);
+    if (shared && (action === 'answer' || action === 'quiet')) {
+      const d = e.dispute;
+      if (d.asked?.includes(me)) d.asked = null;
+      d.waiting = d.asked || others(e, me);
+    }
     if (action === 'quiet' && shared) return;
     if (!msg.text && !msg.card) msg.text = 'Sorry, I didn’t get that. Can you say it another way?';
     msgs.push(msg);
@@ -246,6 +253,7 @@
   }
   function agree(e) {
     const p = e.dispute.prop;
+    if (e.dispute.asked) return;
     p.yes.push(S.me);
     e.dispute.waiting = e.dispute.waiting.filter(i => i !== S.me);
     e.room.push({ from: 'sys', text: `${NAME[S.me]} agreed` });
@@ -264,6 +272,7 @@
     const d = e.dispute, p = d.prop, items = tasteShare(p.items), cut = splitItems(p.total, items, crew(e)), v = p.v + 1;
     if (!cut.ok) return;
     const names = tastes(p.items).map(i => `${list(i.tasted.map(id => NAME[id]))} only tasted “${i.name}”`);
+    d.asked = null;
     d.prop = { ...p, v, half: true, items, shares: cut.shares, lines: cut.lines, need: needYes(e, cut.shares, d.raiser), yes: [] };
     d.waiting = [...d.prop.need];
     e.room.push({ from: 'sys', text: `${NAME[S.me]} asked for a middle option` }, { from: 'ai', text: `${list(names)}. So here is a middle option: a taste costs half of an equal share, and the people who shared it pay the rest.`, card: { v } });
@@ -695,7 +704,7 @@
     let acts = '';
     if (sh && live) {
       const need = p.need.filter(i => !p.yes.includes(i)), mine = need.includes(S.me);
-      acts = `<p class="small">${need.length ? `Still needs a yes from ${list(need.map(i => who(i).replace('You', 'you')))}. ` : ''}Nothing changes until then.</p>${mine ? `<div class="btns" style="margin:0">${btn('agree', 'Agree', 'go')}${btn('side', 'Tell my side', 'plain')}</div>` : ''}<div class="btns" style="margin:0">${p.half || !tastes(p.items).length ? '' : btn('middle', 'Suggest a middle option', 'plain')}${p.need.includes(S.me) || e.dispute.raiser === S.me ? btn('keep', e.dispute.raiser === S.me ? 'Take it back' : 'Keep old amounts', 'plain') : ''}</div>`;
+      acts = `<p class="small">${need.length ? `Still needs a yes from ${list(need.map(i => who(i).replace('You', 'you')))}. ` : ''}Nothing changes until then.</p>${e.dispute.asked ? `<p class="small">The AI has asked ${list(e.dispute.asked.map(i => who(i).replace('You', 'you')))} a question, so this split may change. You can agree after the answer.</p>` : ''}${mine ? `<div class="btns" style="margin:0">${e.dispute.asked ? '' : btn('agree', 'Agree', 'go')}${btn('side', 'Tell my side', 'plain')}</div>` : ''}<div class="btns" style="margin:0">${p.half || !tastes(p.items).length ? '' : btn('middle', 'Suggest a middle option', 'plain')}${p.need.includes(S.me) || e.dispute.raiser === S.me ? btn('keep', e.dispute.raiser === S.me ? 'Take it back' : 'Keep old amounts', 'plain') : ''}</div>`;
     } else if (adding) acts = `<div class="btns" style="margin:0">${btn('use', 'Use this split', 'go', `data-n="${n}"`)}</div>`;
     else if (!sh && live) acts = `<div><small>The others will read:</small><div class="said">${esc(c.note)}</div></div><div class="btns" style="margin:0">${btn('raise', 'Raise conflict', 'go', `data-n="${n}"`)}</div><p class="small">Not right? Fix it above, or just tell me.</p>`;
     else if (!sh) acts = '<p class="small">Sent to everyone on this bill.</p>';

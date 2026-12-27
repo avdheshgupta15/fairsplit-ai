@@ -2,6 +2,8 @@
 
 **Say what you had from a shared bill, in your own words. FairSplit works out a fair split and helps everyone agree on it.**
 
+**[Open the live app](https://fairsplit-ai.vercel.app)** (no sign-in needed)
+
 > Student concept for a product management project. Not made by Splitwise. All people, groups and bills are made up, and no real money is involved.
 
 | 1. The bill | 2. Both sides, in one chat | 3. Any way to split |
