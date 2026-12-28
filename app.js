@@ -255,6 +255,7 @@
     const p = e.dispute.prop;
     if (e.dispute.asked) return;
     p.yes.push(S.me);
+    (p.tapped ||= []).push(S.me);
     e.dispute.waiting = e.dispute.waiting.filter(i => i !== S.me);
     e.room.push({ from: 'sys', text: `${NAME[S.me]} agreed` });
     log('agreed to the new split on', e);
@@ -732,12 +733,13 @@
   const canRetry = key => { const [e, tab] = where(); return key === keyOf(e, tab) && IDS.includes((tab === 'shared' ? e.room : myTalk(e)).at(-1)?.from); };
   const write = (key, hint) => { const on = rec?.key === key; return `<div class="write">${on ? `<small role="status">${rec.reading ? 'Turning your voice into English…' : rec.slow ? 'Listening… live English isn’t working right now. It will appear after you tap the red button.' : 'Listening… speak any language. The English appears as you talk. Tap the red button when done.'}</small>` : ''}<form data-act="send"><button type="button" class="round ${on && !rec.reading ? 'rec' : ''}" data-act="mic" data-key="${key}" aria-label="${on ? 'Stop' : 'Speak'}" ${busy[busyKey(key)] || rec?.reading ? 'disabled' : ''}>${ic(on && !rec.reading ? 'stop' : 'mic')}</button><textarea data-in="words" data-key="${key}" aria-label="Message" maxlength="800" ${on ? 'readonly' : ''} placeholder="${on ? '' : hint}">${esc(words[key] || '')}</textarea><button class="round go" aria-label="Send" ${busy[busyKey(key)] || on ? 'disabled' : ''}>${ic('send')}</button></form></div>`; };
 
-  // Asked once a new split is agreed. Only the person who answers sees it, and it never changes an amount.
+  // Asked right after someone taps Agree; the rest are asked once the split is final. A changed split asks again. Only the person who answers sees it, and it never changes an amount.
   const fair = e => {
-    if (e.dispute?.status !== 'agreed' || !crew(e).includes(S.me)) return '';
-    const said = e.dispute.fair?.[S.me], again = btn('fair', 'Change my answer', 'plain', `data-id="${e.id}"`);
+    const d = e.dispute, live = open(e);
+    if (!crew(e).includes(S.me) || !(d?.status === 'agreed' || live && d.prop.tapped?.includes(S.me))) return '';
+    const said = d.fair?.v === d.prop.v ? d.fair[S.me] : null, again = btn('fair', 'Change my answer', 'plain', `data-id="${e.id}"`);
     if (!said) return `<div class="block fair"><b>Did this split feel fair?</b><p class="small">Only you see your answer.</p><div class="btns">${btn('fair', 'Yes', 'plain', `data-id="${e.id}" data-v="yes"`)}${btn('fair', 'No', 'plain', `data-id="${e.id}" data-v="no"`)}</div></div>`;
-    return `<div class="block fair" role="status"><b>${said === 'yes' ? 'You said it felt fair.' : 'You said it didn’t feel fair.'}</b><p class="small">Only you see this. The amounts stay the same${said === 'yes' ? '.' : ' unless people agree to a new split.'}</p><div class="btns">${said === 'no' ? btn('chat', 'Tell my side', 'go', `data-id="${e.id}" data-tab="private" data-say="1"`) : ''}${again}</div></div>`;
+    return `<div class="block fair" role="status"><b>${said === 'yes' ? 'You said it felt fair.' : 'You said it didn’t feel fair.'}</b><p class="small">Only you see this. ${live ? 'Your Agree still counts.' : `The amounts stay the same${said === 'yes' ? '.' : ' unless people agree to a new split.'}`}</p><div class="btns">${said !== 'no' ? '' : live && view().n === 'chat' ? btn('side', 'Tell my side', 'go') : btn('chat', 'Tell my side', 'go', `data-id="${e.id}" data-tab="${live ? 'shared' : 'private'}" data-say="1"`)}${again}</div></div>`;
   };
 
   function bubbles(e, msgs, tab) {
@@ -821,8 +823,8 @@
     unpaid: d => { const e = find(d.id); delete e.paid[S.me]; view().pen = ''; log('took back their payment mark on', e); save(); say('Payment mark removed'); },
     accept: d => { const e = find(d.id); e.accepted.push(S.me); log('accepted their share of', e); save(); say('Accepted. Nothing was paid.'); },
     pick: d => { const [e, t] = where(); if (!busy[busyKey(keyOf(e, t))]) send(e, t, d.t); }, retry: () => talk(...where()), mic: d => mic(d.key), photo: () => $('[data-in=file]').click(), sample: sampleBill,
-    fair: d => { const e = find(d.id), f = { ...e.dispute.fair }; if (d.v) f[S.me] = d.v; else delete f[S.me]; e.dispute.fair = f; save(); render(); },
-    raise: d => { const [e] = where(); raise(e, myTalk(e)[d.n].card); }, agree: () => { const [e] = where(); agree(e); save(); render(true); }, keep: () => { const [e] = where(); keepOld(e); save(); render(true); },
+    fair: d => { const e = find(d.id), v = e.dispute.prop.v, f = e.dispute.fair?.v === v ? { ...e.dispute.fair } : { v }; if (d.v) f[S.me] = d.v; else delete f[S.me]; e.dispute.fair = f; save(); render(); },
+    raise: d => { const [e] = where(); raise(e, myTalk(e)[d.n].card); }, agree: () => { const [e] = where(); agree(e); save(); render(true); $('.fair', app)?.scrollIntoView({ block: 'end' }); }, keep: () => { const [e] = where(); keepOld(e); save(); render(true); },
     middle: () => { const [e] = where(); if (!busy[e.id + 'shared']) { middle(e); save(); render(true); } }, side: () => $('.write textarea').focus(),
     use: d => { const c = myTalk(draft)[d.n].card; draft.total = c.total; stack.pop(); save(); say('Split ready. Tap ✓ to add the bill.'); },
     bill: d => fromBill(d.v === 'pick'),
