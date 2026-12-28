@@ -27,6 +27,7 @@ Aman pays ₹900 for movie snacks and splits it equally, so Ravi owes ₹300.
 3. Ravi taps **Raise conflict**. The AI explains Ravi's side to Aman and Sana, politely.
 4. Aman and Sana tap **Agree**, or tell their own side.
 5. Only then does the amount change.
+6. The app asks each person **Did this split feel fair?** Only they see their answer. If someone says no, they can tell their side again.
 
 ## What it can do
 
