@@ -112,7 +112,7 @@
       const prop = open(e) ? e.dispute.prop : null, made = mode === 'adding' && msgs.findLast(m => m.card)?.card, real = msgs.filter(m => m.from !== 'sys' && m.text);
       const raw = await api({
         kind: 'talk', mode, speaker: NAME[me], people: crew(e).map(i => NAME[i]), called: Object.fromEntries(crew(e).map(i => [NAME[i], CALLED[i] || ''])), lang: S.lang,
-        expense: { cur: curOf(e), title: e.title, total: e.total / 100, paidBy: NAME[e.paidBy], addedBy: NAME[e.addedBy || S.me], date: when(e.date || Date.now()), acceptedBy: (e.accepted || []).map(i => NAME[i]), markedPaid: inRupees(e.paid || {}), raisedBy: e.dispute ? NAME[e.dispute.raiser] : '', yetToAgree: e.dispute?.status === 'open' && e.dispute.prop ? e.dispute.prop.need.filter(i => !e.dispute.prop.yes.includes(i)).map(i => NAME[i]) : [], how: e.how, shares: mode === 'adding' ? null : inRupees(e.shares), items: itemsOut(e.items), question_open_for: (shared && open(e) && e.dispute.asked || []).map(i => NAME[i]), status: e.dispute ? { open: 'being rechecked', agreed: 'everyone agreed on this split', kept: 'not agreed, old split kept' }[e.dispute.status] : '' },
+        expense: { cur: curOf(e), title: e.title, total: e.total / 100, paidBy: NAME[e.paidBy], addedBy: NAME[e.addedBy || S.me], date: when(e.date || Date.now()), acceptedBy: (e.accepted || []).map(i => NAME[i]), markedPaid: inRupees(e.paid || {}), raisedBy: e.dispute ? NAME[e.dispute.raiser] : '', yetToAgree: e.dispute?.status === 'open' && e.dispute.prop ? e.dispute.prop.need.filter(i => !e.dispute.prop.yes.includes(i)).map(i => NAME[i]) : [], how: e.how, shares: mode === 'adding' ? null : inRupees(e.shares), items: itemsOut(e.items), question_open_for: (shared && open(e) && e.dispute.asked || []).map(i => NAME[i]), status: e.dispute ? { open: 'being rechecked', agreed: e.dispute.by ? `${NAME[e.dispute.by]} decided this split; not everyone chose it` : 'everyone agreed on this split', kept: 'not agreed, old split kept' }[e.dispute.status] : '' },
         proposal: made ? { items: itemsOut(made.items) } : prop && { ...(prop.half && { kind: 'middle option: people who only tasted an item pay half of an equal share for it' }), shares: inRupees(prop.shares), items: itemsOut(prop.items), people_who_agreed: prop.yes.map(i => NAME[i]), ...(prop && e.dispute.sides?.length > 1 && { all_choices: e.dispute.sides.map(x => ({ name: x.label, shares: inRupees(x.shares), chosen_by: x.yes.map(i => NAME[i]) })) }) },
         messages: real.map(m => ({ from: m.from === 'ai' ? 'AI' : NAME[m.from], text: m.text })),
       });
@@ -159,6 +159,18 @@
     log(side ? 'agreed to a new split on' : 'chose the old amounts on', e);
     if (side && side.need.every(i => side.yes.includes(i))) { d.prop = side; return agreeAll(e); }
     setWaiting(e);
+  }
+
+  // The person who added the bill can make a split final, but nobody ends up above both the old amount and the amount they chose themselves.
+  const unasked = (e, side) => { const d = e.dispute; return crew(e).filter(i => i !== boss(e) && side.shares[i] > Math.max(e.shares[i], d.sides.find(x => x.v === d.votes[i])?.shares[i] || 0)); };
+  const deciding = e => S.me === boss(e) && choosing(e) && crew(e).every(i => i === boss(e) || tally(e).votes[i] != null);
+  function decideOn(e, v) {
+    if (!deciding(e)) return;
+    choose(e, v);
+    const d = e.dispute, side = open(e) && tally(e).sides.find(x => x.v === v);
+    if (!side || unasked(e, side).length) return;
+    d.by = S.me; d.prop = side;
+    agreeAll(e);
   }
 
   function receive(e, mode, msgs, raw, me) {
@@ -279,11 +291,18 @@
     const d = tally(e), mine = d.votes[S.me], last = boss(e), left = crew(e).filter(i => i !== last && d.votes[i] == null), decide = S.me === last && !left.length;
     const amounts = sh => crew(e).map(i => `${NAME[i]} ${rs(sh[i], curOf(e))}`).join(' · '), backers = v => crew(e).filter(i => d.votes[i] === v);
     if (view().end && S.me === last) return `<div class="block choose" role="alert"><b>End the recheck and keep the old amounts?</b><p>${amounts(e.shares)}</p><p class="small">${left.length ? `${list(left.map(i => NAME[i]))} ${left.length > 1 ? 'haven’t' : 'hasn’t'} chosen yet. ` : ''}The bill will say “Not agreed”.</p><div class="btns">${btn('endyes', 'Yes, end it', 'go')}${btn('endno', 'Go back', 'plain')}</div></div>`;
+    const picked = decide && d.sides.find(x => x.v === view().pick);
+    if (picked) {
+      const more = unasked(e, picked), rest = crew(e).filter(i => i !== S.me && d.votes[i] !== picked.v);
+      return `<div class="block choose" role="alert"><b>${more.length ? 'This can’t be final yet' : `Make “${esc(picked.label)}” final?`}</b><p>${amounts(picked.shares)}</p>${more.length
+        ? `<p>${list(more.map(i => NAME[i]))} would pay more than before and ${more.length > 1 ? 'haven’t' : 'hasn’t'} said yes. Pick another split, or wait for a yes.</p><div class="btns">${btn('endno', 'Go back', 'go')}</div>`
+        : `<p class="small">${rest.length ? `${list(rest.map(i => NAME[i]))} chose something else. You added this bill, so you decide.` : 'Everyone chose this.'}</p><div class="btns">${btn('endyes', 'Yes, make it final', 'go')}${btn('endno', 'Go back', 'plain')}</div>`}</div>`;
+    }
     const row = (v, label, sh) => { const b = backers(v); return `<button class="side" data-act="${v === 'old' && S.me === last ? 'keep' : 'vote'}" data-v="${v}" aria-pressed="${mine === v}"><b>${mine === v ? ic('tick') : ''}${esc(label)}</b><span>${amounts(sh)}</span><small>${b.length ? `Chosen by ${you(b)}` : 'Nobody chose this yet'}</small></button>`; };
     const tops = d.sides.filter(x => x.yes.length), news = tops.length ? `<p>${tops.map(x => `${list(x.yes.map(i => NAME[i]))} chose “${esc(x.label)}”.`).join(' ')}</p>` : '';
     const two = d.stuck?.item && d.sides.filter(x => x.label.startsWith(`${NAME[d.stuck.person]} `)), gap = two?.length === 2 ? Math.abs(two[0].shares[d.stuck.person] - two[1].shares[d.stuck.person]) : 0;
-    const done = !decide && mine != null; // what to do comes before the choices, "you are done" after them
-    const next = decide ? `You added this bill, so you decide last. To finish, tap the split the others chose, or keep the old amounts.`
+    const done = decide || mine != null; // only someone who hasn't chosen reads what to do before the choices
+    const next = decide ? `Your turn. You added this bill, so you decide last. Tap one to finish.`
       : mine == null ? `Tap the one you support. You can change it later.${S.me === last ? '' : ` ${NAME[last]} added this bill and decides last.`}`
       : left.filter(i => i !== S.me).length ? `You are done. Waiting for ${list(left.filter(i => i !== S.me).map(i => NAME[i]))}${S.me === last ? '. Then you decide last' : `, then ${NAME[last]} decides last`}.` : `You are done. Waiting for ${NAME[last]}, who added this bill and decides last.`;
     return `<div class="block choose"><b>${d.stuck?.item ? `What should we do about ${esc(d.stuck.item)}?` : 'Which split do you support?'}</b>${news}${done ? '' : `<p>${next}</p>`}<div class="sides">${d.sides.map(x => row(x.v, x.label, x.shares)).join('')}${row('old', `Keep old amounts${d.stuck?.old ? ` (${d.stuck.old})` : ''}`, e.shares)}</div>${done ? `<p class="done" role="status">${next}</p>` : ''}${gap ? `<p class="small">The two sides differ by ${rs(gap, curOf(e))} for ${NAME[d.stuck.person]}.</p>` : ''}<p class="small">Nobody pays more without saying yes.</p>${S.me === d.raiser && S.me !== last ? btn('keep', 'Take it back', 'plain tiny') : ''}</div>`;
@@ -361,7 +380,7 @@
     Object.assign(e, { total: p.total, items: p.items, shares: p.shares, lines: p.lines, how: p.half ? 'Middle option' : 'Split by who had what', accepted: crew(e).filter(i => i !== e.paidBy && (p.yes.includes(i) || e.accepted.includes(i))) });
     Object.assign(e.dispute, { status: 'agreed', waiting: [] });
     const moved = crew(e).filter(i => before[i] !== p.shares[i]).map(i => `${NAME[i]} ${rs(before[i], curOf(e))} → ${rs(p.shares[i], curOf(e))}`);
-    e.room.push({ from: 'sys', text: `Everyone who needed to agree has agreed. New split: ${moved.join(', ')}. No money was moved.` });
+    e.room.push({ from: 'sys', text: `${e.dispute.by ? `${NAME[e.dispute.by]} added this bill and decided: “${p.label}”. ${e.dispute.sides.filter(x => x !== p && x.yes.length).map(x => `${list(x.yes.map(i => NAME[i]))} had chosen “${x.label}”.`).join(' ')}` : 'Everyone who needed to agree has agreed.'} New split: ${moved.join(', ')}. No money was moved.` });
   }
   // Worked out by the app, not the AI, so it is the same every time and anyone can check it.
   function middle(e) {
@@ -691,7 +710,7 @@
   const ends = (pairs, plus, minus, none) => pairs.length ? `<span class="ends">${pairs.map(([c, n]) => `<span class="end ${n > 0 ? 'get' : 'owe'}"><span>${n > 0 ? plus : minus}</span><b>${rs(Math.abs(n), c)}</b></span>`).join('')}</span>` : `<span class="end">${none}</span>`;
   const headline = (bills = myBills()) => { const all = owedIn(bills, b => b.total(S.me)); return `<h2 class="big">${all.length ? `Overall, ${list(all.map(([c, n]) => `you ${n > 0 ? 'are owed' : 'owe'} <span class="${n > 0 ? 'get' : 'owe'}">${rs(Math.abs(n), c)}</span>`))}` : 'You are all settled up!'}</h2>`; };
   const allBills = e => btn('bills', 'Back to all bills', 'plain tiny', `data-gid="${e.gid || 1}"`);
-  const status = e => !e.dispute || e.dispute.status === 'taken back' ? '' : open(e) ? `<span class="chip">${e.dispute.waiting.includes(S.me) ? 'Needs your answer' : 'Being discussed'}</span>` : e.dispute.status === 'agreed' ? '<span class="chip ok">Agreed</span>' : '<span class="chip no">Not agreed</span>';
+  const status = e => !e.dispute || e.dispute.status === 'taken back' ? '' : open(e) ? `<span class="chip">${e.dispute.waiting.includes(S.me) ? 'Needs your answer' : 'Being discussed'}</span>` : e.dispute.status === 'agreed' ? `<span class="chip ok">${e.dispute.by ? `${NAME[e.dispute.by]} decided` : 'Agreed'}</span>` : '<span class="chip no">Not agreed</span>';
   function nav(on, add = true) {
     const n = waitingForMe().length;
     return `${add ? `<button class="fab" data-act="add">${ic('bill')}Add expense</button>` : ''}<nav class="bar" aria-label="Main">${[['friends', 'friend', 'Friends'], ['groups', 'group', 'Groups'], ['ai', 'ai', 'AI'], ['activity', 'act', 'Activity'], ['account', 'friend', 'Account']].map(([v, i, l]) => `<button data-act="tab" data-v="${v}" ${v === 'ai' ? `class="buddy ${n ? 'call' : ''}"` : ''} ${v === on ? 'aria-current="page"' : ''}>${v === 'ai' ? `<span class="orb">${ic('ai')}</span>` : v === 'account' ? face(S.me, 'me-dot') : ic(i)}${l}${v === 'ai' && n ? `<i aria-label="${n} need your answer">${n}</i>` : ''}</button>`).join('')}</nav>`;
@@ -895,7 +914,7 @@
 
   function pickSide(v) { const [e] = where(); if (!open(e)) return; choose(e, v); save(); render(true); if (!choosing(e)) $('.fair', app)?.scrollIntoView({ block: 'end' }); }
   const ACT = {
-    back, bills: d => { stack = [{ n: 'groups' }, { n: 'group', gid: +d.gid }]; toast = ''; render(); }, vote: d => pickSide(d.v === 'old' ? 'old' : +d.v), endno: () => { view().end = false; render(true); }, endyes: () => { const [e] = where(); view().end = false; if (boss(e) === S.me && open(e)) keepOld(e); save(); render(true); }, tab: d => { stack = [{ n: d.v }]; render(); }, go: d => go({ n: d.v }), open: d => go({ n: 'details', id: d.id }),
+    back, bills: d => { stack = [{ n: 'groups' }, { n: 'group', gid: +d.gid }]; toast = ''; render(); }, vote: d => { const [e] = where(); if (d.v !== 'old' && deciding(e)) { const x = e.dispute.sides.find(x => x.v === +d.v); if (x && unasked(e, x).length) choose(e, x.v); view().pick = +d.v; save(); return render(true); } pickSide(d.v === 'old' ? 'old' : +d.v); }, endno: () => { view().end = false; view().pick = null; render(true); }, endyes: () => { const [e] = where(), v = view().pick; view().end = false; view().pick = null; if (v) { decideOn(e, v); save(); render(true); if (!open(e)) $('.fair', app)?.scrollIntoView({ block: 'end' }); return; } if (boss(e) === S.me && open(e)) keepOld(e); save(); render(true); }, tab: d => { stack = [{ n: d.v }]; render(); }, go: d => go({ n: d.v }), open: d => go({ n: 'details', id: d.id }),
     chat: d => go({ n: 'chat', id: d.id, tab: d.tab, say: !!d.say }), ctab: d => { view().tab = d.v; render.v = null; render(); },
     me: d => { if (d.v === S.me) return; if (rec && !rec.reading) rec.stop(); switchTo(d.v); toast = ''; save(); render.v = null; render(); },
     note: d => say(d.t),
@@ -966,4 +985,6 @@
     if (k === 'val') { draft.values[draft.mode][t.dataset.v] = t.value; const cut = draftSplit(); $('#foot').innerHTML = cut.ok ? foot(cut) : `<span class="soft">${cut.why}</span>`; }
   });
   render();
+  // Letters change size when the fonts arrive, so place the open chat again.
+  document.fonts?.ready.then(() => { if (view().n === 'chat' && document.activeElement === document.body) { render.v = null; render(); } });
 })();
