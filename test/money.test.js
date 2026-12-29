@@ -95,3 +95,13 @@ test('currencies: the AI is told which one, and made-up amounts in any of them a
   assert.match(m[1].content, /amounts in US dollar, always written with the sign "\$"/);
   assert.equal(C.safeText('You owe $20. You could save $77. Or 88 euros.', [2000], []).text, 'You owe $20.');
 });
+
+test('he and she point to a person only when the app knows', () => {
+  const { talkMessages } = require('../lib/prompt.js');
+  const say = (people, called) => talkMessages({ mode: 'private', speaker: 'Ravi', people, called, expense: { total: 900 }, messages: [{ from: 'Ravi', text: 'he had nachos' }] })[1].content.split('\n')[1];
+  const three = say(['Aman', 'Ravi', 'Sana'], { Aman: 'he', Ravi: 'he', Sana: 'she' });
+  assert.match(three, /Ravi writes "he" = Aman, "she" = Sana/);
+  assert.match(three, /Sana writes "he" = Aman or Ravi, "she" = nobody/);
+  assert.match(say(['Aman', 'Ravi', 'Mira'], { Aman: 'he', Ravi: 'he', Mira: '' }), /Ravi writes "he" = Aman or Mira/);
+  assert.match(say(['Aman', 'Ravi'], undefined), /"he" = Aman, "she" = Aman/);
+});

@@ -2,6 +2,8 @@
   const { money: rs, CURRENCIES, curOf, byCurrency, paise, splitBy, splitItems, tasteShare, mustAgree, leftOf, balances } = Money;
   const BASE = [{ id: 'a', name: 'Aman' }, { id: 'r', name: 'Ravi' }, { id: 's', name: 'Sana' }];
   const FIRST = BASE.map(p => p.id), MOST = 8; // the three sample flatmates, and the most people the demo holds
+  // Set for the three made-up flatmates. Never guessed from a name: for anyone added later the AI asks if it can't tell.
+  const CALLED = { a: 'he', r: 'he', s: 'she' };
   // Everyone in the demo. More people can be added; syncPeople keeps these three in step with what is saved.
   const PEOPLE = [], IDS = [], NAME = {};
   function syncPeople() {
@@ -109,7 +111,7 @@
     try {
       const prop = open(e) ? e.dispute.prop : null, made = mode === 'adding' && msgs.findLast(m => m.card)?.card, real = msgs.filter(m => m.from !== 'sys' && m.text);
       const raw = await api({
-        kind: 'talk', mode, speaker: NAME[me], people: crew(e).map(i => NAME[i]), lang: S.lang,
+        kind: 'talk', mode, speaker: NAME[me], people: crew(e).map(i => NAME[i]), called: Object.fromEntries(crew(e).map(i => [NAME[i], CALLED[i] || ''])), lang: S.lang,
         expense: { cur: curOf(e), title: e.title, total: e.total / 100, paidBy: NAME[e.paidBy], addedBy: NAME[e.addedBy || S.me], date: when(e.date || Date.now()), acceptedBy: (e.accepted || []).map(i => NAME[i]), markedPaid: inRupees(e.paid || {}), raisedBy: e.dispute ? NAME[e.dispute.raiser] : '', yetToAgree: e.dispute?.status === 'open' && e.dispute.prop ? e.dispute.prop.need.filter(i => !e.dispute.prop.yes.includes(i)).map(i => NAME[i]) : [], how: e.how, shares: mode === 'adding' ? null : inRupees(e.shares), items: itemsOut(e.items), question_open_for: (shared && open(e) && e.dispute.asked || []).map(i => NAME[i]), status: e.dispute ? { open: 'being rechecked', agreed: 'everyone agreed on this split', kept: 'not agreed, old split kept' }[e.dispute.status] : '' },
         proposal: made ? { items: itemsOut(made.items) } : prop && { ...(prop.half && { kind: 'middle option: people who only tasted an item pay half of an equal share for it' }), shares: inRupees(prop.shares), items: itemsOut(prop.items), people_who_agreed: prop.yes.map(i => NAME[i]) },
         messages: real.map(m => ({ from: m.from === 'ai' ? 'AI' : NAME[m.from], text: m.text })),
