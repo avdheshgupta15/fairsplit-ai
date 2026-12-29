@@ -3,8 +3,8 @@ const M = require('../money.js'), C = require('../checks.js');
 const P = ['a', 'r', 's'], sum = o => Object.values(o).reduce((x, y) => x + y, 0);
 const it = (name, price, ids, kind = 'item') => ({ name, kind, price, who: ids.map(i => Array.isArray(i) ? { id: i[0], parts: i[1] } : { id: i, parts: 1 }) });
 
-test('movie snacks: only water', () => {
-  const r = M.splitItems(90000, [it('Popcorn', 400, ['a', 's']), it('Nachos', 480, ['a', 's']), it('Water', 20, ['r'])], P);
+test('movie snacks: only a cold drink', () => {
+  const r = M.splitItems(90000, [it('Popcorn', 420, ['a', 's']), it('Nachos', 420, ['a', 's']), it('Cold drink', 60, ['a', 'r', 's'])], P);
   assert.deepEqual(r.shares, { a: 44000, r: 2000, s: 44000 });
 });
 test('days away as parts', () => assert.deepEqual(M.splitItems(210000, [it('Power', 2100, [['a', 10], ['r', 30], ['s', 30]])], P).shares, { a: 30000, r: 90000, s: 90000 }));

@@ -10,7 +10,7 @@
     PEOPLE.splice(0, 99, ...(S.people || BASE)); IDS.splice(0, 99, ...PEOPLE.map(p => p.id));
     Object.keys(NAME).forEach(k => delete NAME[k]); PEOPLE.forEach(p => { NAME[p.id] = p.name; });
   }
-  const GROUP = 'Flat 302', KEY = 'who-had-what-5';
+  const GROUP = 'Flat 302', KEY = 'who-had-what-6';
   const LANGS = ['Auto', 'English', 'Hindi', 'Hinglish', 'Tamil', 'Telugu', 'Kannada', 'Marathi', 'Bengali', 'Gujarati'];
   const $ = (q, el = document) => el.querySelector(q), app = $('#app');
   const CONTACTS = ['Arjun', 'Dev', 'Isha', 'Kabir', 'Meera', 'Neha', 'Tara', 'Zoya']; // made-up, so no one's real phone book is needed
@@ -30,7 +30,7 @@
     const power = [{ ...item('Electricity', 2100, [{ id: 'a', parts: 10 }, { id: 'r', parts: 30 }, { id: 's', parts: 30 }]), words: 'main to 20 din ghar pe tha hi nahi', by: 'a', meaning: 'I was not at home for 20 days' }];
     const cut = splitItems(210000, power, FIRST);
     const list = [
-      expense({ id: 1, title: 'Movie snacks', cat: 'food', total: 90000, paidBy: 'a', date: day(0), items: [item('Popcorn', 400, each('a', 'r', 's')), item('Nachos', 480, each('a', 'r', 's')), item('Water', 20, each('a', 'r', 's'))] }),
+      expense({ id: 1, title: 'Movie snacks', cat: 'food', total: 90000, paidBy: 'a', date: day(0), items: [item('Popcorn', 420, each('a', 'r', 's')), item('Nachos', 420, each('a', 'r', 's')), item('Cold drink', 60, each('a', 'r', 's'))] }),
       expense({ id: 2, title: 'Groceries', cat: 'cart', total: 300000, paidBy: 's', date: day(1) }),
       expense({ id: 3, title: 'Electricity', cat: 'bulb', total: 210000, paidBy: 'r', date: day(3),
         room: [{ from: 'sys', text: 'Sample talk, written by us to show how it looks' }, { from: 'ai', text: 'Aman says he was away for 20 of the 30 days, so he feels an equal split isn’t right for him.', card: { v: 1 } }],
