@@ -199,7 +199,7 @@
     if (action === 'wait') return holdOn(e);
     if (action === 'disagree' || action === 'keep_old') {
       delete msg.choices;
-      const d = e.dispute, item = action === 'disagree' && about && whom ? { item: about.name, person: whom } : {}, same = d.stuck && d.stuck.item === item.item && d.stuck.person === item.person;
+      const d = e.dispute, item = action === 'keep_old' && d.stuck?.item ? d.stuck : action === 'disagree' && about && whom ? { item: about.name, person: whom } : {}, same = d.stuck && d.stuck.item === item.item && d.stuck.person === item.person;
       const sides = crew(e).filter(i => (raw.ask_who || []).includes(NAME[i])), names = list((sides.length > 1 ? sides : [...new Set([me, me === d.raiser ? d.prop.need.find(i => i !== me) : d.raiser])].filter(Boolean)).map(i => NAME[i]));
       Object.assign(d, { asked: null, stuck: item, waiting: [...new Set([...d.prop.need.filter(i => !d.prop.yes.includes(i)), d.raiser])] });
       if (same) return; // Said once. The choices stay at the end of the chat.
