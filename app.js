@@ -66,7 +66,7 @@
   };
   const view = () => stack.at(-1);
   const go = v => { toast = ''; stack.push(v); render(); };
-  const back = () => { if (stack.length > 1) stack.pop(); render(); };
+  const back = () => { if (stack.length > 1) stack.pop(); else if (view().n === 'ai') stack = [{ n: 'groups' }]; render(); };
   const say = t => { toast = t; render(); clearTimeout(say.t); say.t = setTimeout(() => { toast = ''; render(); }, Math.max(2600, t.length * 55)); };
   const groups = () => (S.groups || [{ id: 1, name: GROUP, type: 'home' }]).map(g => ({ ...g, type: g.type || (g.id === 1 ? 'home' : 'other'), who: g.who || FIRST }));
   // People see only the groups they are in. A bill keeps the people it was made with, even if someone joins the group later.
@@ -798,7 +798,7 @@
       const mine = waitingForMe(), all = myBills().filter(e => crew(e).includes(S.me)), rest = all.filter(e => open(e) && !mine.includes(e)), done = all.filter(e => e.dispute && !open(e));
       const part = (t, a, sub) => a.length ? `<h2 class="h sub">${t}</h2>${a.map(e => `<button class="row" data-act="chat" data-id="${e.id}" data-tab="shared"><span class="pic">${ic(e.cat)}</span><span class="mid"><div>${esc(e.title)}</div><small>${sub(e)}</small></span>${status(e)}</button>`).join('')}` : '';
       const by = e => `Raised by ${who(e.dispute.raiser).replace('You', 'you')} · ${rs(e.total, curOf(e))}`;
-      return top('<span></span>', 'FairSplit<small>Who had what, settled fairly</small>') + `<div class="scroll nav"><p class="soft">Bills that people asked to recheck, one chat for each. The AI explains each side. Only people can change an amount.</p>${mine.length + rest.length + done.length ? '' : '<p style="margin-top:24px">Nothing to recheck. If a share looks wrong, open the bill and tap “Not all mine?”</p>'}${part('Needs your answer', mine, by)}${part('Waiting for others', rest, e => 'Waiting for ' + list(e.dispute.waiting.map(i => NAME[i])))}${part('Finished', done, by)}</div>` + nav('ai');
+      return top(backBtn, 'FairSplit<small>Who had what, settled fairly</small>') + `<div class="scroll nav"><p class="soft">Bills that people asked to recheck, one chat for each. The AI explains each side. Only people can change an amount.</p>${mine.length + rest.length + done.length ? '' : '<p style="margin-top:24px">Nothing to recheck. If a share looks wrong, open the bill and tap “Not all mine?”</p>'}${part('Needs your answer', mine, by)}${part('Waiting for others', rest, e => 'Waiting for ' + list(e.dispute.waiting.map(i => NAME[i])))}${part('Finished', done, by)}</div>` + nav('ai');
     },
     activity: () => top(searchBtn, '<span class="sr">Activity</span>') + `<div class="scroll nav"><h2 class="page">Recent activity</h2>${S.log.slice(0, 40).map(l => {
       const live = find(l.exp), e = live || (S.trash || []).find(x => x.id === l.exp);
@@ -925,7 +925,7 @@
 
   function pickSide(v) { const [e] = where(); if (!open(e)) return; choose(e, v); save(); render(true); if (!choosing(e)) $('.fair', app)?.scrollIntoView({ block: 'end' }); }
   const ACT = {
-    back, bills: d => { stack = [{ n: 'groups' }, { n: 'group', gid: +d.gid }]; toast = ''; render(); }, vote: d => { const [e] = where(); if (d.v !== 'old' && deciding(e)) { const x = e.dispute.sides.find(x => x.v === +d.v); if (x && unasked(e, x).length) choose(e, x.v); view().pick = +d.v; save(); return render(true); } pickSide(d.v === 'old' ? 'old' : +d.v); }, endno: () => { view().end = false; view().pick = null; render(true); }, endyes: () => { const [e] = where(), v = view().pick; view().end = false; view().pick = null; if (v) { decideOn(e, v); save(); render(true); if (!open(e)) $('.fair', app)?.scrollIntoView({ block: 'end' }); return; } if (boss(e) === S.me && open(e)) keepOld(e); save(); render(true); }, tab: d => { stack = [{ n: d.v }]; render(); }, go: d => go({ n: d.v }), open: d => go({ n: 'details', id: d.id }),
+    back, bills: d => { stack = [{ n: 'groups' }, { n: 'group', gid: +d.gid }]; toast = ''; render(); }, vote: d => { const [e] = where(); if (d.v !== 'old' && deciding(e)) { const x = e.dispute.sides.find(x => x.v === +d.v); if (x && unasked(e, x).length) choose(e, x.v); view().pick = +d.v; save(); return render(true); } pickSide(d.v === 'old' ? 'old' : +d.v); }, endno: () => { view().end = false; view().pick = null; render(true); }, endyes: () => { const [e] = where(), v = view().pick; view().end = false; view().pick = null; if (v) { decideOn(e, v); save(); render(true); if (!open(e)) $('.fair', app)?.scrollIntoView({ block: 'end' }); return; } if (boss(e) === S.me && open(e)) keepOld(e); save(); render(true); }, tab: d => { stack = d.v !== 'ai' ? [{ n: d.v }] : view().n === 'ai' ? stack : [...stack, { n: 'ai' }]; render(); }, go: d => go({ n: d.v }), open: d => go({ n: 'details', id: d.id }),
     chat: d => go({ n: 'chat', id: d.id, tab: d.tab, say: !!d.say }), ctab: d => { view().tab = d.v; render.v = null; render(); },
     me: d => { if (d.v === S.me) return; if (rec && !rec.reading) rec.stop(); switchTo(d.v); toast = ''; save(); render.v = null; render(); },
     note: d => say(d.t),
