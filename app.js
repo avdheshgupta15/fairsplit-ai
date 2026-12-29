@@ -183,6 +183,13 @@
         } else msg.card = { ...card, state: 'draft' };
       }
     }
+    // The person it is about always gets asked once, before anyone has to choose.
+    if (action === 'disagree' && about && whom && whom !== me && !e.dispute.turns?.[`${Checks.plain(about.name)}|${whom}`]) {
+      (e.dispute.turns ||= {})[`${Checks.plain(about.name)}|${whom}`] = [whom];
+      Object.assign(msg, { text: `${NAME[me]} sees “${about.name}” differently. ${NAME[whom]}, did you have it?`, choices: ['Yes', 'No'] });
+      Object.assign(e.dispute, { asked: [whom], waiting: [whom], stuck: null });
+      msgs.push(msg); return;
+    }
     if (action === 'ask') {
       msg.choices ??= (raw.choices || []).slice(0, 5).map(String);
       if (mode === 'adding') msg.sofar = items.filter(i => i.price != null || i.who.length);
