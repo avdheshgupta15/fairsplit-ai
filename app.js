@@ -113,18 +113,53 @@
       const raw = await api({
         kind: 'talk', mode, speaker: NAME[me], people: crew(e).map(i => NAME[i]), called: Object.fromEntries(crew(e).map(i => [NAME[i], CALLED[i] || ''])), lang: S.lang,
         expense: { cur: curOf(e), title: e.title, total: e.total / 100, paidBy: NAME[e.paidBy], addedBy: NAME[e.addedBy || S.me], date: when(e.date || Date.now()), acceptedBy: (e.accepted || []).map(i => NAME[i]), markedPaid: inRupees(e.paid || {}), raisedBy: e.dispute ? NAME[e.dispute.raiser] : '', yetToAgree: e.dispute?.status === 'open' && e.dispute.prop ? e.dispute.prop.need.filter(i => !e.dispute.prop.yes.includes(i)).map(i => NAME[i]) : [], how: e.how, shares: mode === 'adding' ? null : inRupees(e.shares), items: itemsOut(e.items), question_open_for: (shared && open(e) && e.dispute.asked || []).map(i => NAME[i]), status: e.dispute ? { open: 'being rechecked', agreed: 'everyone agreed on this split', kept: 'not agreed, old split kept' }[e.dispute.status] : '' },
-        proposal: made ? { items: itemsOut(made.items) } : prop && { ...(prop.half && { kind: 'middle option: people who only tasted an item pay half of an equal share for it' }), shares: inRupees(prop.shares), items: itemsOut(prop.items), people_who_agreed: prop.yes.map(i => NAME[i]) },
+        proposal: made ? { items: itemsOut(made.items) } : prop && { ...(prop.half && { kind: 'middle option: people who only tasted an item pay half of an equal share for it' }), shares: inRupees(prop.shares), items: itemsOut(prop.items), people_who_agreed: prop.yes.map(i => NAME[i]), ...(prop && e.dispute.sides?.length > 1 && { all_choices: e.dispute.sides.map(x => ({ name: x.label, shares: inRupees(x.shares), chosen_by: x.yes.map(i => NAME[i]) })) }) },
         messages: real.map(m => ({ from: m.from === 'ai' ? 'AI' : NAME[m.from], text: m.text })),
       });
       receive(e, mode, msgs, raw, me);
     } catch (err) {
       errors[key] = err.message;
-      if (shared && open(e)) e.dispute.waiting = others(e, me);
+      if (shared && open(e)) setWaiting(e);
     }
     busy[busyKey(key)] = false; save(); render(true);
   }
   const needYes = (e, after, raiser) => { const n = mustAgree(e.shares, after, e.paidBy, raiser); return n.includes(e.addedBy) ? n : [...n, e.addedBy]; };
   const others = (e, me) => { const d = e.dispute, p = d.prop; return p.need.filter(i => i !== me && !p.yes.includes(i)).concat(d.raiser !== me && p.yes.includes(d.raiser) ? [d.raiser] : []); };
+
+  // Every split that people suggested on a recheck, and who chose which. The person who added the bill decides last.
+  const boss = e => e.addedBy;
+  function tally(e) {
+    const d = e.dispute;
+    d.votes ||= Object.fromEntries(d.prop.yes.map(i => [i, d.prop.v]));
+    d.sides ||= [{ label: `${NAME[d.raiser]}’s split`, ...d.prop }];
+    d.sides.forEach(x => { x.yes = crew(e).filter(i => d.votes[i] === x.v); });
+    d.prop = d.sides.find(x => x.v === d.prop.v) || d.sides.at(-1);
+    return d;
+  }
+  const choosing = e => open(e) && !e.dispute.asked && !!(e.dispute.stuck || e.dispute.sides?.length > 1);
+  function setWaiting(e) {
+    const d = tally(e), left = crew(e).filter(i => i !== boss(e) && d.votes[i] == null);
+    d.waiting = d.asked ? d.asked : !choosing(e) ? d.prop.need.filter(i => !d.prop.yes.includes(i)) : !left.length ? [boss(e)] : d.votes[boss(e)] == null ? [...left, boss(e)] : left;
+  }
+  function addSide(e, card, label) {
+    const d = tally(e), had = d.sides.find(x => x.total === card.total && crew(e).every(i => x.shares[i] === card.shares[i]) && tasteKey(x.items) === tasteKey(card.items));
+    if (had) { had.label = label; d.prop = had; return had; }
+    const side = { ...card, label, v: Math.max(...d.sides.map(x => x.v)) + 1, need: needYes(e, card.shares, d.raiser), yes: [], tapped: [] };
+    d.sides = [...d.sides.filter(x => x.yes.length || x === d.prop), side];
+    d.prop = side;
+    return side;
+  }
+  function choose(e, v) {
+    const d = tally(e), side = d.sides.find(x => x.v === v), many = choosing(e);
+    if (d.asked || d.votes[S.me] === v || !(side || v === 'old')) return;
+    d.votes[S.me] = v;
+    if (side) (side.tapped ||= []).push(S.me); else d.stuck ||= {};
+    tally(e);
+    e.room.push({ from: 'sys', text: side && !many ? `${NAME[S.me]} agreed` : `${NAME[S.me]} chose: ${side ? side.label : 'keep the old amounts'}` });
+    log(side ? 'agreed to a new split on' : 'chose the old amounts on', e);
+    if (side && side.need.every(i => side.yes.includes(i))) { d.prop = side; return agreeAll(e); }
+    setWaiting(e);
+  }
 
   function receive(e, mode, msgs, raw, me) {
     const shared = mode === 'shared', people = msgs.filter(m => IDS.includes(m.from)), spoken = people.map(m => m.text);
@@ -170,18 +205,18 @@
           e.dispute.asked = null; e.dispute.waiting = me === e.dispute.raiser ? [me] : [e.dispute.raiser];
           if (me !== e.dispute.raiser) { if (e.dispute.oldSaid) action = 'keep_old'; e.dispute.oldSaid = true; }
         }
-      } else if (shared && total === prop.total && same(cut.shares, prop.shares) && tasteKey(items) === tasteKey(prop.items)) {
+      } else if (shared && tally(e).sides.some(x => total === x.total && same(cut.shares, x.shares) && tasteKey(items) === tasteKey(x.items))) {
         action = 'answer';
         e.dispute.asked = null;
-        msg.text = 'That matches the new split above. Please tap Agree if it looks right to you.';
+        const x = e.dispute.sides.find(x => total === x.total && same(cut.shares, x.shares));
+        msg.text = choosing(e) ? `That matches “${x.label}”. Please tap it below if it looks right to you.` : 'That matches the new split above. Please tap Agree if it looks right to you.';
       } else {
         const card = { total, items, shares: cut.shares, lines: cut.lines, note: clean(raw.note) || `${NAME[me]} says this split isn’t right and explained what they had.` };
         if (shared) {
-          const d = e.dispute, v = prop.v + 1;
-          d.prop = { ...card, v, need: needYes(e, card.shares, d.raiser), yes: [] };
+          const d = e.dispute, side = addSide(e, card, `${NAME[me]}’s split`);
           d.asked = d.stuck = null;
-          d.waiting = [...d.prop.need];
-          msg.card = { v };
+          setWaiting(e);
+          msg.card = { v: side.v };
         } else msg.card = { ...card, state: 'draft' };
       }
     }
@@ -210,43 +245,48 @@
       delete msg.choices;
       const d = e.dispute, item = action === 'keep_old' && d.stuck?.item ? d.stuck : action === 'disagree' && about && whom ? { item: about.name, person: whom } : {}, same = d.stuck && d.stuck.item === item.item && d.stuck.person === item.person;
       const sides = crew(e).filter(i => (raw.ask_who || []).includes(NAME[i])), names = list((sides.length > 1 ? sides : [...new Set([me, me === d.raiser ? d.prop.need.find(i => i !== me) : d.raiser])].filter(Boolean)).map(i => NAME[i]));
-      Object.assign(d, { asked: null, stuck: item, waiting: [...new Set([...d.prop.need.filter(i => !d.prop.yes.includes(i)), d.raiser])] });
+      Object.assign(d, { asked: null, stuck: item });
+      if (item.item && !same) addPaths(e);
+      setWaiting(e);
       if (same) return; // Said once. The choices stay at the end of the chat.
       msg.text = item.item ? `${names} don’t agree about “${item.item}”. I can’t know who is right. Please choose together below.` : `${names} don’t agree on the split yet. I can’t know who is right. Please choose together below.`;
     }
     if (shared && (action === 'answer' || action === 'quiet')) {
       const d = e.dispute;
       if (d.asked?.includes(me)) d.asked = null;
-      d.waiting = d.asked || others(e, me);
+      setWaiting(e);
     }
     if (action === 'quiet' && shared) return;
     if (!msg.text && !msg.card) msg.text = 'Sorry, I didn’t get that. Can you say it another way?';
     msgs.push(msg);
   }
 
-  // Choices when people say opposite things. The app works them out, and nothing changes until people agree.
-  function pathOf(e, on) {
-    const { item, person } = e.dispute.stuck, p = e.dispute.prop;
-    const items = p.items.map(i => i.name !== item ? i : { ...i, tasted: (i.tasted || []).filter(x => x !== person), who: on ? (i.who.some(w => w.id === person) ? i.who : [...i.who, { id: person, parts: 1 }]) : i.who.filter(w => w.id !== person) });
-    const cut = splitItems(p.total, items, crew(e));
-    return cut.ok ? { items, cut, old: p.total === e.total && crew(e).every(i => cut.shares[i] === e.shares[i]), now: crew(e).every(i => cut.shares[i] === p.shares[i]) } : null;
+  // When people say opposite things about an item, the app works out the split both ways.
+  function addPaths(e) {
+    const d = e.dispute, { item, person } = d.stuck, p = d.prop;
+    [true, false].forEach(on => {
+      const label = `${NAME[person]} ${on ? 'pays' : 'doesn’t pay'} for ${item}`;
+      const items = p.items.map(i => i.name !== item ? i : { ...i, tasted: (i.tasted || []).filter(x => x !== person), who: on ? (i.who.some(w => w.id === person) ? i.who : [...i.who, { id: person, parts: 1 }]) : i.who.filter(w => w.id !== person) });
+      const cut = splitItems(p.total, items, crew(e));
+      if (!cut.ok) return;
+      if (p.total === e.total && crew(e).every(i => cut.shares[i] === e.shares[i])) d.stuck.old = label;
+      else addSide(e, { total: p.total, items, note: p.note, shares: cut.shares, lines: cut.lines }, label);
+    });
   }
-  const payWords = (e, on) => `${NAME[e.dispute.stuck.person]} ${on ? 'pays' : 'doesn’t pay'} for ${e.dispute.stuck.item}`;
-  function choosePath(e, on) {
-    const d = e.dispute, w = open(e) && d.stuck?.item && pathOf(e, on);
-    if (!w || w.old) return;
-    const p = d.prop, v = p.v + 1, words = payWords(e, on);
-    d.prop = { ...p, v, half: w.now && p.half, items: w.items, shares: w.cut.shares, lines: w.cut.lines, need: w.now ? p.need : needYes(e, w.cut.shares, d.raiser), yes: w.now ? p.yes : [], tapped: w.now ? p.tapped : [] };
-    d.asked = d.stuck = null;
-    d.waiting = d.prop.need.filter(i => !d.prop.yes.includes(i));
-    e.room.push({ from: 'sys', text: `${NAME[S.me]} chose: ${words}` }, { from: 'ai', text: 'Here is that split. Tap Agree if it is OK for you.', card: { v } });
-  }
+  const you = l => list(l.map(i => who(i).replace('You', 'you')));
   function choices(e) {
-    const d = e.dispute;
-    if (!open(e) || !d.stuck || !crew(e).includes(S.me) || busy[e.id + 'shared']) return '';
-    const ways = d.stuck.item ? [true, false].map(on => [on, pathOf(e, on)]).filter(([, w]) => w) : [], was = ways.find(([, w]) => w.old), inIt = d.prop.need.includes(S.me) || d.raiser === S.me;
-    const may = !d.stuck.item && d.prop.need.includes(S.me) && !d.prop.yes.includes(S.me);
-    return `<div class="block choose"><b>${d.stuck.item ? `What should we do about ${esc(d.stuck.item)}?` : 'Which split should we use?'}</b><div class="btns">${ways.filter(([, w]) => !w.old).map(([on]) => btn('path', esc(payWords(e, on)), 'plain', `data-v="${on ? 1 : ''}"`)).join('')}${may ? btn('agree', 'Agree to the new split', 'plain') : ''}${inIt ? btn('keep', 'Keep old amounts' + (was ? ` (${esc(payWords(e, was[0]))})` : ''), 'plain') : ''}</div><p class="small">${ways.length ? 'Tap one to see the amounts. ' : may ? '' : `Waiting for ${list(d.prop.need.filter(i => !d.prop.yes.includes(i) && i !== S.me).map(i => NAME[i]))} to choose. `}Nothing changes until people agree.</p></div>`;
+    if (!open(e) || !(choosing(e) || view().end && S.me === boss(e)) || !crew(e).includes(S.me) || busy[e.id + 'shared']) return '';
+    const d = tally(e), mine = d.votes[S.me], last = boss(e), left = crew(e).filter(i => i !== last && d.votes[i] == null), decide = S.me === last && !left.length;
+    const amounts = sh => crew(e).map(i => `${NAME[i]} ${rs(sh[i], curOf(e))}`).join(' · '), backers = v => crew(e).filter(i => d.votes[i] === v);
+    if (view().end && S.me === last) return `<div class="block choose" role="alert"><b>End the recheck and keep the old amounts?</b><p>${amounts(e.shares)}</p><p class="small">${left.length ? `${list(left.map(i => NAME[i]))} ${left.length > 1 ? 'haven’t' : 'hasn’t'} chosen yet. ` : ''}The bill will say “Not agreed”.</p><div class="btns">${btn('endyes', 'Yes, end it', 'go')}${btn('endno', 'Go back', 'plain')}</div></div>`;
+    const row = (v, label, sh) => { const b = backers(v); return `<button class="side" data-act="${v === 'old' && S.me === last ? 'keep' : 'vote'}" data-v="${v}" aria-pressed="${mine === v}"><b>${mine === v ? ic('tick') : ''}${esc(label)}</b><span>${amounts(sh)}</span><small>${b.length ? `Chosen by ${you(b)}` : 'Nobody chose this yet'}</small></button>`; };
+    const tops = d.sides.filter(x => x.yes.length), news = tops.length ? `<p>${tops.map(x => `${list(x.yes.map(i => NAME[i]))} chose “${esc(x.label)}”.`).join(' ')}</p>` : '';
+    const two = d.stuck?.item && d.sides.filter(x => x.label.startsWith(`${NAME[d.stuck.person]} `)), gap = two?.length === 2 ? Math.abs(two[0].shares[d.stuck.person] - two[1].shares[d.stuck.person]) : 0;
+    const picked = d.sides.find(x => x.v === mine), no = picked ? picked.need.filter(i => i !== S.me && !picked.yes.includes(i)) : [];
+    const next = decide ? `You added this bill, so you decide last.${no.length ? ` ${list(no.map(i => NAME[i]))} ${no.length > 1 ? 'haven’t' : 'hasn’t'} agreed to your choice, so it can’t be used yet.` : ''}`
+      : mine == null ? `Tap the one you support. You can change it later.${S.me === last ? '' : ` ${NAME[last]} added this bill and decides last.`}`
+      : left.filter(i => i !== S.me).length ? `You are done. Waiting for ${list(left.filter(i => i !== S.me).map(i => NAME[i]))}${S.me === last ? '. Then you decide last' : `, then ${NAME[last]} decides last`}.` : `You are done. Waiting for ${NAME[last]}, who added this bill and decides last.`;
+    return `<div class="block choose"><b>${d.stuck?.item ? `What should we do about ${esc(d.stuck.item)}?` : 'Which split do you support?'}</b>${news}<p>${next}</p><div class="sides">${d.sides.map(x => row(x.v, x.label, x.shares)).join('')}${row('old', `Keep old amounts${d.stuck?.old ? ` (${d.stuck.old})` : ''}`, e.shares)}</div>${gap ? `<p class="small">The two sides differ by ${rs(gap, curOf(e))} for ${NAME[d.stuck.person]}.</p>` : ''}<p class="small">Nobody pays more without saying yes.</p>${S.me === d.raiser && S.me !== last ? btn('keep', 'Take it back', 'plain tiny') : ''}</div>`;
   }
   // A question is for one person. A bare yes or no from someone else is not the answer.
   const BARE = /^(yes|yeah|yep|ya|no|nope|nah|ok|okay|haan?|ha|han|ji|nahi+n?|nhi|na|sahi|galat|हाँ|हां|नहीं|नही|जी|yes he did|no he didn t|yes she did|no she didn t)( (yes|no|haan?|nahi+n?|ji|yaar|bhai|bro))*$/;
@@ -303,27 +343,18 @@
 
   // ---------- Conflict steps ----------
   function raise(e, card) {
-    const need = needYes(e, card.shares, S.me), again = open(e), v = (e.dispute?.prop.v || 0) + 1;
-    e.dispute = { status: 'open', raiser: again ? e.dispute.raiser : S.me, waiting: need.filter(i => i !== S.me), prop: { ...card, v, need, yes: [S.me] } };
-    if (again && !need.includes(e.dispute.raiser)) { need.push(e.dispute.raiser); e.dispute.waiting.push(e.dispute.raiser); }
+    const again = open(e), need = needYes(e, card.shares, again ? e.dispute.raiser : S.me), v = (e.dispute?.prop.v || 0) + 1;
+    let side = null;
+    if (again) { side = addSide(e, card, `${NAME[S.me]}’s split`); e.dispute.votes[S.me] = side.v; e.dispute.asked = e.dispute.stuck = null; setWaiting(e); }
+    else e.dispute = { status: 'open', raiser: S.me, waiting: need.filter(i => i !== S.me), prop: { ...card, v, need, yes: [S.me] } };
     card.state = 'sent';
     e.accepted = e.accepted.filter(i => i !== S.me);
-    e.room.push({ from: 'ai', text: card.note, card: { v } });
+    e.room.push({ from: 'ai', text: card.note, card: { v: side ? side.v : v } });
     log('asked to recheck', e);
     save();
     view().tab = 'shared';
     if (need.length === 1) agreeAll(e); // the payer changing only their own side
     say(need.length === 1 ? 'Split updated' : `Sent to ${list(e.dispute.waiting.map(i => NAME[i]))}`);
-  }
-  function agree(e) {
-    const p = e.dispute.prop;
-    if (e.dispute.asked) return;
-    p.yes.push(S.me);
-    (p.tapped ||= []).push(S.me);
-    e.dispute.waiting = e.dispute.waiting.filter(i => i !== S.me);
-    e.room.push({ from: 'sys', text: `${NAME[S.me]} agreed` });
-    log('agreed to the new split on', e);
-    if (p.need.every(i => p.yes.includes(i))) agreeAll(e);
   }
   function agreeAll(e) {
     const p = e.dispute.prop, before = e.shares;
@@ -334,17 +365,18 @@
   }
   // Worked out by the app, not the AI, so it is the same every time and anyone can check it.
   function middle(e) {
-    const d = e.dispute, p = d.prop, items = tasteShare(p.items), cut = splitItems(p.total, items, crew(e)), v = p.v + 1;
+    const d = e.dispute, p = d.prop, items = tasteShare(p.items), cut = splitItems(p.total, items, crew(e));
     if (!cut.ok) return;
     const names = tastes(p.items).map(i => `${list(i.tasted.map(id => NAME[id]))} only tasted “${i.name}”`);
+    const side = addSide(e, { ...p, half: true, items, shares: cut.shares, lines: cut.lines }, 'Middle option');
     d.asked = d.stuck = null;
-    d.prop = { ...p, v, half: true, items, shares: cut.shares, lines: cut.lines, need: needYes(e, cut.shares, d.raiser), yes: [] };
-    d.waiting = [...d.prop.need];
-    e.room.push({ from: 'sys', text: `${NAME[S.me]} asked for a middle option` }, { from: 'ai', text: `${list(names)}. So here is a middle option: a taste costs half of an equal share, and the people who shared it pay the rest.`, card: { v } });
+    setWaiting(e);
+    e.room.push({ from: 'sys', text: `${NAME[S.me]} asked for a middle option` }, { from: 'ai', text: `${list(names)}. So here is a middle option: a taste costs half of an equal share, and the people who shared it pay the rest.`, card: { v: side.v } });
   }
   function keepOld(e) {
+    const backed = tally(e).sides.filter(x => x.yes.some(i => i !== S.me)).map(x => `${list(x.yes.map(i => NAME[i]))} had chosen “${x.label}”.`).join(' ');
     Object.assign(e.dispute, { status: 'kept', waiting: [] });
-    e.room.push({ from: 'sys', text: e.dispute.raiser === S.me ? `${NAME[S.me]} took the recheck back. The amounts stay the same.` : `${NAME[S.me]} chose to keep the old amounts. Nothing changed. Marked “Not agreed”.` });
+    e.room.push({ from: 'sys', text: e.dispute.raiser === S.me ? `${NAME[S.me]} took the recheck back. The amounts stay the same.` : `${NAME[S.me]} decided to keep the old amounts. Nothing changed. ${backed} Marked “Not agreed”.` });
     if (e.dispute.raiser === S.me) e.dispute.status = 'taken back';
     log(e.dispute.raiser === S.me ? 'took back the recheck of' : 'kept the old amounts on', e);
   }
@@ -782,7 +814,7 @@
       const starts = [e.paidBy === S.me ? 'How is this bill split?' : `Why do I owe ${rs(e.shares[S.me], curOf(e))}?`, 'What is on this bill?'];
       return top(backBtn, `${esc(e.title)}<small>${rs(e.total, curOf(e))} · ${who(e.paidBy)} paid</small>`) + `<div class="tabs" role="tablist"><button role="tab" data-act="ctab" data-v="private" aria-selected="${!sh}">Private chat</button><button role="tab" data-act="ctab" data-v="shared" aria-selected="${sh}">Group chat</button></div>
       <div class="sees"><span>${sh ? 'Everyone on this bill can see this' : 'Only you and FairSplit can see this'}</span>${allBills(e)}</div>
-      <div class="scroll chat" aria-live="polite">${sh ? (msgs.length ? '' : '<p class="sys">Nothing to recheck on this bill. This chat opens for everyone when someone asks.</p>') : `<div class="msg ai"><small>FairSplit</small><div class="bub">${hello}</div></div>${msgs.length || v.say ? '' : `<div class="picks">${starts.map(t => `<button data-act="pick" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>`}`}${bubbles(e, msgs, v.tab)}${sh ? choices(e) + fair(e) : ''}${waiting(key)}</div>${sh && !d ? '' : write(key, sh ? 'Tell your side…' : 'Type in any language…')}`;
+      <div class="scroll chat" aria-live="polite">${sh ? (msgs.length ? '' : '<p class="sys">Nothing to recheck on this bill. This chat opens for everyone when someone asks.</p>') : `<div class="msg ai"><small>FairSplit</small><div class="bub">${hello}</div></div>${msgs.length || v.say ? '' : `<div class="picks">${starts.map(t => `<button data-act="pick" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>`}`}${bubbles(e, msgs, v.tab)}${sh ? choices(e) + (view().end ? '' : fair(e)) : ''}${waiting(key)}</div>${sh && !d ? '' : write(key, sh ? 'Tell your side…' : 'Type in any language…')}`;
     },
     add: () => top(`<button class="round" data-act="back" aria-label="Close">${ic('x')}</button>`, 'Add an expense', `<button class="round go" data-act="save" aria-label="Save">${ic('tick')}</button>`) + `<div class="scroll"><p style="padding-bottom:40px">With <b>you</b> and: ${shareable().length > 1 ? `<select data-act="ingroup" aria-label="Group">${shareable().map(g => `<option value="${g.id}" ${g.id === (draft.gid || 1) ? 'selected' : ''}>All of ${esc(g.name)}</option>`).join('')}</select>` : `<span class="chip no" style="font-size:15px">All of ${esc(groupOf(draft).name)}</span>`}</p><div class="field"><span class="pic" style="width:48px;height:48px">${ic(catOf(draft.title))}</span><input data-in="title" aria-label="What was it for?" placeholder="Enter a description" maxlength="60" value="${esc(draft.title)}"></div><div class="field"><button class="sq" data-act="go" data-v="currency" aria-label="Currency: ${CURRENCIES[curOf(draft)][1]}. Change">${CURRENCIES[curOf(draft)][0].trim()}</button><input class="amt" data-in="total" aria-label="Amount" inputmode="decimal" placeholder="0.00" value="${draft.total ? draft.total / 100 : ''}"></div>
       <p class="mid-text" style="margin-top:22px"><button class="btn plain say" style="border-radius:8px" data-act="go" data-v="split">Paid by ${who(draft.paidBy).replace('You', 'you')} and ${draft.mode === 'had' ? 'split by who had what' : MODES[draft.mode][1].toLowerCase()}</button></p><p class="mid-text small" style="margin:26px 0 10px">Did people have different things?</p><p class="mid-text"><button class="btn ai" data-act="had">${ic('ai')}Tell FairSplit who had what</button></p></div>`,
@@ -801,11 +833,11 @@
 
   // Asked right after someone taps Agree; the rest are asked once the split is final. A changed split asks again. Only the person who answers sees it, and it never changes an amount.
   const fair = e => {
-    const d = e.dispute, live = open(e);
-    if (!crew(e).includes(S.me) || !(d?.status === 'agreed' || live && d.prop.tapped?.includes(S.me))) return '';
-    const said = d.fair?.v === d.prop.v ? d.fair[S.me] : null, again = btn('fair', 'Change my answer', 'plain', `data-id="${e.id}"`);
+    const d = e.dispute, live = open(e), v = d && (live ? d.votes?.[S.me] : d.prop.v);
+    if (!crew(e).includes(S.me) || !(d?.status === 'agreed' || live && d.sides?.find(x => x.v === v)?.tapped?.includes(S.me))) return '';
+    const said = d.fair?.[S.me]?.v === v ? d.fair[S.me].say : null, again = btn('fair', 'Change my answer', 'plain', `data-id="${e.id}"`);
     if (!said) return `<div class="block fair"><b>Did this split feel fair?</b><p class="small">Only you see your answer.</p><div class="btns">${btn('fair', 'Yes', 'plain', `data-id="${e.id}" data-v="yes"`)}${btn('fair', 'No', 'plain', `data-id="${e.id}" data-v="no"`)}</div></div>`;
-    return `<div class="block fair" role="status"><b>${said === 'yes' ? 'You said it felt fair.' : 'You said it didn’t feel fair.'}</b><p class="small">Only you see this. ${live ? 'Your Agree still counts.' : `The amounts stay the same${said === 'yes' ? '.' : ' unless people agree to a new split.'}`}</p><div class="btns">${said !== 'no' ? '' : live && view().n === 'chat' ? btn('side', 'Tell my side', 'go') : btn('chat', 'Tell my side', 'go', `data-id="${e.id}" data-tab="${live ? 'shared' : 'private'}" data-say="1"`)}${again}</div></div>`;
+    return `<div class="block fair" role="status"><b>${said === 'yes' ? 'You said it felt fair.' : 'You said it didn’t feel fair.'}</b><p class="small">Only you see this. ${live ? 'Your choice still counts.' : `The amounts stay the same${said === 'yes' ? '.' : ' unless people agree to a new split.'}`}</p><div class="btns">${said !== 'no' ? '' : live && view().n === 'chat' ? btn('side', 'Tell my side', 'go') : btn('chat', 'Tell my side', 'go', `data-id="${e.id}" data-tab="${live ? 'shared' : 'private'}" data-say="1"`)}${again}</div></div>`;
   };
 
   function bubbles(e, msgs, tab) {
@@ -821,14 +853,14 @@
   }
   function card(e, c, tab, n) {
     const sh = tab === 'shared', adding = tab === 'adding', now = e.dispute?.prop;
-    if (sh && (!now || c.v !== now.v)) return '<p class="small">An older suggestion. See the newer one below.</p>';
+    if (sh && (!now || c.v !== now.v)) return `<p class="small">${choosing(e) && e.dispute.sides?.some(x => x.v === c.v) ? 'This split is one of the choices at the end.' : 'An older suggestion. See the newer one below.'}</p>`;
     const p = sh ? now : c, said = p.items.filter(i => i.words), live = sh ? open(e) : c.state === 'draft';
     const quotes = [...new Map(said.map(i => [i.by + i.words, i])).values()];
     const before = i => e.dispute?.status === 'agreed' && sh ? null : e.shares[i];
     let acts = '';
     if (sh && live) {
       const need = p.need.filter(i => !p.yes.includes(i)), mine = need.includes(S.me);
-      acts = `<p class="small">${need.length ? `Still needs a yes from ${list(need.map(i => who(i).replace('You', 'you')))}. ` : ''}Nothing changes until then.</p>${e.dispute.asked ? `<p class="small">The AI has asked ${list(e.dispute.asked.map(i => who(i).replace('You', 'you')))} a question, so this split may change. You can agree after the answer.</p>` : ''}${mine ? `<div class="btns" style="margin:0">${e.dispute.asked ? '' : btn('agree', 'Agree', 'go')}${btn('side', 'Tell my side', 'plain')}</div>` : ''}<div class="btns" style="margin:0">${p.half || !tastes(p.items).length ? '' : btn('middle', 'Suggest a middle option', 'plain')}${p.need.includes(S.me) || e.dispute.raiser === S.me ? btn('keep', e.dispute.raiser === S.me ? 'Take it back' : 'Keep old amounts', 'plain') : ''}</div>`;
+      acts = `<p class="small">${choosing(e) ? 'See the choices at the end of this chat. ' : need.length ? `Still needs a yes from ${list(need.map(i => who(i).replace('You', 'you')))}. ` : ''}Nothing changes until then.</p>${e.dispute.asked ? `<p class="small">The AI has asked ${list(e.dispute.asked.map(i => who(i).replace('You', 'you')))} a question, so this split may change. You can agree after the answer.</p>` : ''}${choosing(e) ? '' : mine ? `<div class="btns" style="margin:0">${e.dispute.asked ? '' : btn('agree', 'Agree', 'go')}${btn('side', 'Tell my side', 'plain')}</div>` : ''}<div class="btns" style="margin:0">${p.half || !tastes(p.items).length ? '' : btn('middle', 'Suggest a middle option', 'plain')}${!choosing(e) && (p.need.includes(S.me) || e.dispute.raiser === S.me) ? btn('keep', e.dispute.raiser === S.me ? 'Take it back' : 'Keep old amounts', 'plain') : ''}</div>`;
     } else if (adding) acts = `<div class="btns" style="margin:0">${btn('use', 'Use this split', 'go', `data-n="${n}"`)}</div>`;
     else if (!sh && live) acts = `<div><small>The others will read:</small><div class="said">${esc(c.note)}</div></div><div class="btns" style="margin:0">${btn('raise', 'Ask to recheck', 'go', `data-n="${n}"`)}</div><p class="small">Not right? Fix it above, or just tell me.</p>`;
     else if (!sh) acts = '<p class="small">Sent to everyone on this bill.</p>';
@@ -850,14 +882,17 @@
     if (end === true && s?.classList.contains('chat')) { const m = [...s.querySelectorAll('.msg')].at(-1); s.scrollTop = m && m.offsetHeight > s.clientHeight * .8 ? m.offsetTop - s.offsetTop - 8 : s.scrollHeight; }
     else if (same && s) s.scrollTop = y;
     else if (s?.classList.contains('chat') && v.n === 'chat') s.scrollTop = s.scrollHeight;
+    const pick = $('.choose', app); // the choices are long, so start at their top
+    if (pick && (end === true || !same)) s.scrollTop = pick.offsetTop - s.offsetTop - 90;
     render.v = v;
     keepPlace();
     $('.switch').innerHTML = `<em>Student concept. Not made by Splitwise.</em><span>View as</span>${PEOPLE.map(p => `<button data-act="me" data-v="${p.id}" aria-pressed="${p.id === S.me}">${esc(p.name)}</button>`).join('')}<button class="again" data-act="reset">Reset</button>`;
     if (v.n === 'summary' && !errors[S.me + 'sum']) sumUp(); // a changed bill or a reload needs a new summary
   }
 
+  function pickSide(v) { const [e] = where(); if (!open(e)) return; choose(e, v); save(); render(true); $('.fair', app)?.scrollIntoView({ block: 'end' }); }
   const ACT = {
-    back, bills: d => { stack = [{ n: 'groups' }, { n: 'group', gid: +d.gid }]; toast = ''; render(); }, path: d => { const [e] = where(); choosePath(e, !!d.v); save(); render(true); }, tab: d => { stack = [{ n: d.v }]; render(); }, go: d => go({ n: d.v }), open: d => go({ n: 'details', id: d.id }),
+    back, bills: d => { stack = [{ n: 'groups' }, { n: 'group', gid: +d.gid }]; toast = ''; render(); }, vote: d => pickSide(d.v === 'old' ? 'old' : +d.v), endno: () => { view().end = false; render(true); }, endyes: () => { const [e] = where(); view().end = false; if (boss(e) === S.me && open(e)) keepOld(e); save(); render(true); }, tab: d => { stack = [{ n: d.v }]; render(); }, go: d => go({ n: d.v }), open: d => go({ n: 'details', id: d.id }),
     chat: d => go({ n: 'chat', id: d.id, tab: d.tab, say: !!d.say }), ctab: d => { view().tab = d.v; render.v = null; render(); },
     me: d => { if (d.v === S.me) return; if (rec && !rec.reading) rec.stop(); switchTo(d.v); toast = ''; save(); render.v = null; render(); },
     note: d => say(d.t),
@@ -889,8 +924,9 @@
     unpaid: d => { const e = find(d.id); delete e.paid[S.me]; view().pen = ''; log('took back their payment mark on', e); save(); say('Payment mark removed'); },
     accept: d => { const e = find(d.id); e.accepted.push(S.me); log('accepted their share of', e); save(); say('Accepted. Nothing was paid.'); },
     pick: d => { const [e, t] = where(); if (!busy[busyKey(keyOf(e, t))]) send(e, t, d.t); }, retry: () => talk(...where()), mic: d => mic(d.key), photo: () => $('[data-in=file]').click(), sample: sampleBill,
-    fair: d => { const e = find(d.id), v = e.dispute.prop.v, f = e.dispute.fair?.v === v ? { ...e.dispute.fair } : { v }; if (d.v) f[S.me] = d.v; else delete f[S.me]; e.dispute.fair = f; save(); render(); },
-    raise: d => { const [e] = where(); raise(e, myTalk(e)[d.n].card); }, agree: () => { const [e] = where(); agree(e); save(); render(true); $('.fair', app)?.scrollIntoView({ block: 'end' }); }, keep: () => { const [e] = where(); keepOld(e); save(); render(true); },
+    fair: d => { const e = find(d.id), x = e.dispute, f = { ...x.fair }; if (d.v) f[S.me] = { v: open(e) ? x.votes[S.me] : x.prop.v, say: d.v }; else delete f[S.me]; x.fair = f; save(); render(); },
+    raise: d => { const [e] = where(); raise(e, myTalk(e)[d.n].card); }, agree: () => pickSide(find(view().id).dispute.prop.v),
+    keep: () => { const [e] = where(); if (S.me === boss(e)) view().end = true; else if (S.me === e.dispute.raiser) keepOld(e); else return pickSide('old'); save(); render(true); },
     middle: () => { const [e] = where(); if (!busy[e.id + 'shared']) { middle(e); save(); render(true); } }, side: () => $('.write textarea').focus(),
     use: d => { const c = myTalk(draft)[d.n].card; draft.total = c.total; stack.pop(); save(); say('Split ready. Tap ✓ to add the bill.'); },
     bill: d => fromBill(d.v === 'pick'),
