@@ -301,7 +301,7 @@
     const row = (v, label, sh) => { const b = backers(v); return `<button class="side" data-act="${v === 'old' && S.me === last ? 'keep' : 'vote'}" data-v="${v}" aria-pressed="${mine === v}"><b>${mine === v ? ic('tick') : ''}${esc(label)}</b><span>${amounts(sh)}</span><small>${b.length ? `Chosen by ${you(b)}` : 'Nobody chose this yet'}</small></button>`; };
     const tops = d.sides.filter(x => x.yes.length), news = tops.length ? `<p>${tops.map(x => `${list(x.yes.map(i => NAME[i]))} chose “${esc(x.label)}”.`).join(' ')}</p>` : '';
     const two = d.stuck?.item && d.sides.filter(x => x.label.startsWith(`${NAME[d.stuck.person]} `)), gap = two?.length === 2 ? Math.abs(two[0].shares[d.stuck.person] - two[1].shares[d.stuck.person]) : 0;
-    const done = decide || mine != null; // only someone who hasn't chosen reads what to do before the choices
+    const done = !decide && mine != null; // what to do comes before the choices, "you are done" after them
     const next = decide ? `Your turn. You added this bill, so you decide last. Tap one to finish.`
       : mine == null ? `Tap the one you support. You can change it later.${S.me === last ? '' : ` ${NAME[last]} added this bill and decides last.`}`
       : left.filter(i => i !== S.me).length ? `You are done. Waiting for ${list(left.filter(i => i !== S.me).map(i => NAME[i]))}${S.me === last ? '. Then you decide last' : `, then ${NAME[last]} decides last`}.` : `You are done. Waiting for ${NAME[last]}, who added this bill and decides last.`;
