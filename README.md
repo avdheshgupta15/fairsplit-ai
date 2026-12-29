@@ -24,7 +24,7 @@ Aman pays ₹900 for movie snacks and splits it equally, so Ravi owes ₹300.
 
 1. Ravi taps **Not all mine?** and types *"maine sirf paani piya tha"* (I only had water).
 2. The AI understands it and shows a new split, with the reason for each share.
-3. Ravi taps **Raise conflict**. The AI explains Ravi's side to Aman and Sana, politely.
+3. Ravi taps **Ask to recheck**. The AI explains Ravi's side to Aman and Sana, politely.
 4. Aman and Sana tap **Agree**, or tell their own side.
 5. Only then does the amount change.
 6. After tapping **Agree**, each person is asked **Did this split feel fair?** Only they see their answer. If someone says no, they can tell their side again.
@@ -85,7 +85,7 @@ A form with tick boxes can split items too. But everyone must fill it in, item b
 
 1. Use **View as** at the top to switch between Aman, Ravi and Sana. Each one has their own screen.
 2. As Ravi, open **Flat 302 → Movie snacks → Not all mine?** and say what you had.
-3. Raise the conflict, then switch to Aman and Sana to agree.
+3. Tap Ask to recheck, then switch to Aman and Sana to agree.
 4. Tap **Reset** to start again.
 
 ## For developers
