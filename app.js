@@ -192,8 +192,10 @@
     const msg = { from: 'ai', text: clean(raw.reply) };
     let action = raw.action;
 
-    const about = shared && prop?.items.find(i => i.kind !== 'extra' && Checks.plain(i.name) === Checks.plain(raw.about_item || '')), whom = crew(e).find(i => NAME[i] === raw.about_person);
+    let about = shared && prop?.items.find(i => i.kind !== 'extra' && Checks.plain(i.name) === Checks.plain(raw.about_item || '')), whom = crew(e).find(i => NAME[i] === raw.about_person);
     if (!shared && ['disagree', 'keep_old', 'wait'].includes(action)) action = 'answer';
+    const put = shared && open(e) && e.dispute.asked?.includes(me) ? e.dispute.about : null; // the question this person was asked
+    let unmoved = false;
 
     if (action === 'propose') {
       const cut = items.length ? splitItems(total, items, crew(e)) : { ok: false, why: 'none' };
@@ -221,6 +223,7 @@
         action = 'answer';
         e.dispute.asked = null;
         const x = e.dispute.sides.find(x => total === x.total && same(cut.shares, x.shares));
+        unmoved = x === e.dispute.prop;
         msg.text = choosing(e) ? `That matches “${x.label}”. Please tap it below if it looks right to you.` : 'That matches the new split above. Please tap Agree if it looks right to you.';
       } else {
         const card = { total, items, shares: cut.shares, lines: cut.lines, note: clean(raw.note) || `${NAME[me]} says this split isn’t right and explained what they had.` };
@@ -232,11 +235,16 @@
         } else msg.card = { ...card, state: 'draft' };
       }
     }
+    // Someone disputed an item, the person asked said a plain yes or no, and the split is still the same: they disagree. The app decides this, not the AI.
+    if (put && (unmoved || ['answer', 'quiet', 'wait'].includes(action) && last && BARE.test(Checks.plain(last.text)))) {
+      const item = prop.items.find(i => i.name === put.item);
+      if (item) { action = 'disagree'; about = item; whom = put.person; raw.ask_who = [NAME[put.by], NAME[me]]; }
+    }
     // The person it is about always gets asked once, before anyone has to choose.
     if (action === 'disagree' && about && whom && whom !== me && !e.dispute.turns?.[`${Checks.plain(about.name)}|${whom}`]) {
       (e.dispute.turns ||= {})[`${Checks.plain(about.name)}|${whom}`] = [whom];
       Object.assign(msg, { text: `${NAME[me]} sees “${about.name}” differently. ${NAME[whom]}, did you have it?`, choices: ['Yes', 'No'] });
-      Object.assign(e.dispute, { asked: [whom], waiting: [whom], stuck: null });
+      Object.assign(e.dispute, { asked: [whom], waiting: [whom], stuck: null, about: { item: about.name, person: whom, by: me } });
       msgs.push(msg); return;
     }
     if (action === 'ask') {
@@ -248,7 +256,10 @@
         // Each person is asked once about the same thing. A second time means people don't agree, so they choose instead.
         const key = about && whom && raw.action === 'ask' ? `${Checks.plain(about.name)}|${whom}` : '', been = key && (d.turns ||= {})[key] || [];
         if (key && to.every(i => been.includes(i))) action = 'disagree';
-        else { if (key) d.turns[key] = [...new Set([...been, ...to])]; d.waiting = d.asked = to; d.stuck = null; }
+        else { if (key) d.turns[key] = [...new Set([...been, ...to])]; d.waiting = d.asked = to; d.stuck = null;
+          // The AI sometimes leaves out which item it asks about, so the app also looks for its name in the question.
+          const it = about || prop.items.find(i => i.kind !== 'extra' && Checks.plain(msg.text).includes(Checks.plain(i.name))), one = whom || (to.length === 1 ? to[0] : null);
+          d.about = it && one ? { item: it.name, person: one, by: me } : null; }
       }
     }
     if (action === 'wait' && !(e.dispute?.asked && !e.dispute.asked.includes(me))) action = 'answer';
