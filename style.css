@@ -138,10 +138,18 @@ summary{cursor:pointer;color:var(--mint);padding:4px 0}
 .foot{border-top:1px solid var(--line);padding:14px;text-align:center}
 select{background:var(--panel);border:1px solid #6a6d72;border-radius:10px;padding:9px 10px;min-height:42px}
 .toast{position:absolute;left:16px;right:16px;top:84px;background:#fff;color:#1c1d1f;border-radius:12px;padding:12px 16px;text-align:center}
-@media (max-width:900px){.guide{display:none}}
+.guide-open,.guide-close{display:none}
+@media (max-width:900px){
+  .guide{display:none}
+  .guide.open{display:grid;align-content:start;position:fixed;inset:0;z-index:50;max-width:none;overflow:auto;background:#141517;padding:24px 20px;font-size:17px}
+  .guide-open{display:block;flex:none;min-height:36px;padding:0 14px;color:var(--mint);font-size:14px;text-decoration:underline;text-underline-offset:3px}
+  .guide-close{display:block;margin-top:12px}
+  .phone{height:min(820px,calc(100vh - 130px))}
+}
 @media (max-width:520px){
   body{display:block;background:var(--bg)}
   .stage{height:100dvh;padding:0;gap:0}
+  .guide-open{width:100%;background:#141517;text-align:center}
   .switch{flex-wrap:wrap}
   .switch em{display:block!important;flex-basis:100%;text-align:center}
   .switch{width:100%;justify-content:center;padding:7px;background:#141517}

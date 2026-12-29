@@ -12,26 +12,38 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<aside class="guide" aria-label="About this demo">
+<aside class="guide" id="guide" aria-label="About this demo">
   <p class="tag">Student concept. Not made by Splitwise.</p>
   <h1>FairSplit</h1>
-  <p><b>Who had what, settled fairly.</b> An AI helper for flatmates. Say what you had, in any language. It explains your side to the others. Nothing changes until people agree.</p>
+  <p><b>Who had what, settled fairly.</b> An AI helper for flatmates. Say what you had, in any language. It explains your side to the others. Nobody pays more without saying yes.</p>
   <h2>Try this</h2>
   <ol>
-    <li>As <b>Ravi</b>, open <b>Movie snacks</b> and tap <b>Not all mine?</b></li>
-    <li>Say what you had, for example <q>maine sirf paani liya</q>.</li>
+    <li>As <b>Ravi</b>, open <b>Flat 302</b>, then <b>Movie snacks</b>, and tap <b>Not all mine?</b></li>
+    <li>Say what you had, for example <q>maine sirf paani piya</q>.</li>
     <li>Check the new split and tap <b>Ask to recheck</b>.</li>
-    <li>Switch to <b>Aman</b>, tap <b>AI</b> in the bottom bar, and answer.</li>
+    <li>Switch to <b>Aman</b>, tap <b>AI</b> in the bottom bar, and say yes or no.</li>
+    <li>If someone says no, everyone picks the split they support. Aman added the bill, so Aman decides last.</li>
   </ol>
   <h2>What happens to your words</h2>
   <p>Names here are made up. Your entries stay in this browser. What you type, say or photograph is sent to OpenAI to be read, so don’t add real names, phone numbers or bank details.</p>
+  <button class="btn guide-close" type="button">Back to the app</button>
 </aside>
 <main class="stage">
+  <button class="guide-open" type="button" aria-controls="guide" aria-expanded="false">How to try this</button>
   <div class="switch" role="group" aria-label="View the app as"></div>
   <div class="phone"><div id="app"></div></div>
 </main>
 <script src="money.js"></script>
 <script src="checks.js"></script>
 <script src="app.js"></script>
+<script>
+(() => {
+  const open = document.querySelector('.guide-open'), close = document.querySelector('.guide-close'), guide = document.getElementById('guide');
+  const show = on => { guide.classList.toggle('open', on); open.setAttribute('aria-expanded', on); (on ? close : open).focus({ preventScroll: true }); if (on) guide.scrollTop = 0; };
+  open.onclick = () => show(true);
+  close.onclick = () => show(false);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && guide.classList.contains('open')) show(false); });
+})();
+</script>
 </body>
 </html>
