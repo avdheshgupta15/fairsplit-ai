@@ -141,11 +141,11 @@
     const d = tally(e), left = crew(e).filter(i => i !== boss(e) && d.votes[i] == null);
     d.waiting = d.asked ? d.asked : !choosing(e) ? d.prop.need.filter(i => !d.prop.yes.includes(i)) : !left.length ? [boss(e)] : d.votes[boss(e)] == null ? [...left, boss(e)] : left;
   }
-  function addSide(e, card, label) {
+  function addSide(e, card, label, keep) {
     const d = tally(e), had = d.sides.find(x => x.total === card.total && crew(e).every(i => x.shares[i] === card.shares[i]) && tasteKey(x.items) === tasteKey(card.items));
     if (had) { had.label = label; d.prop = had; return had; }
     const side = { ...card, label, v: Math.max(...d.sides.map(x => x.v)) + 1, need: needYes(e, card.shares, d.raiser), yes: [], tapped: [] };
-    d.sides = [...d.sides.filter(x => x.yes.length || x === d.prop), side];
+    d.sides = [...d.sides.filter(x => keep || x.yes.length || x === d.prop), side];
     d.prop = side;
     return side;
   }
@@ -245,6 +245,7 @@
       (e.dispute.turns ||= {})[`${Checks.plain(about.name)}|${whom}`] = [whom];
       Object.assign(msg, { text: `${NAME[me]} sees “${about.name}” differently. ${NAME[whom]}, did you have it?`, choices: ['Yes', 'No'] });
       Object.assign(e.dispute, { asked: [whom], waiting: [whom], stuck: null, about: { item: about.name, person: whom, by: me } });
+      offerBite(e, msg);
       msgs.push(msg); return;
     }
     if (action === 'ask') {
@@ -259,7 +260,8 @@
         else { if (key) d.turns[key] = [...new Set([...been, ...to])]; d.waiting = d.asked = to; d.stuck = null;
           // The AI sometimes leaves out which item it asks about, so the app also looks for its name in the question.
           const it = about || prop.items.find(i => i.kind !== 'extra' && Checks.plain(msg.text).includes(Checks.plain(i.name))), one = whom || (to.length === 1 ? to[0] : null);
-          d.about = it && one ? { item: it.name, person: one, by: me } : null; }
+          d.about = it && one ? { item: it.name, person: one, by: me } : null;
+          offerBite(e, msg); }
       }
     }
     if (action === 'wait' && !(e.dispute?.asked && !e.dispute.asked.includes(me))) action = 'answer';
@@ -296,6 +298,32 @@
       else addSide(e, { total: p.total, items, note: p.note, shares: cut.shares, lines: cut.lines }, label);
     });
   }
+  // Yes or no doesn't fit someone who only had a bite, so food and drinks get a third answer. The app does this sum itself; the AI is not asked.
+  const BITE = /^only a (bite|sip|little)$/, DRINK = /\b(drinks?|water|paani|juice|tea|chai|coffee|cola|coke|pepsi|sprite|soda|beer|wine|lassi|milk|shake)\b/i;
+  function offerBite(e, msg) {
+    const d = e.dispute, a = d.about, i = a && d.prop.items.find(x => x.name === a.item), first = c => Checks.plain(c).split(' ')[0];
+    if (!i || !['food', 'cart'].includes(e.cat) || d.asked?.length !== 1 || d.asked[0] !== a.person || !i.who.some(w => w.id !== a.person)) return;
+    if (msg.choices?.length !== 2 || !msg.choices.every(c => BARE.test(first(c)))) return;
+    msg.choices.push(DRINK.test(i.name) ? 'Only a sip' : e.cat === 'food' ? 'Only a bite' : 'Only a little');
+  }
+  function bite(e, text) {
+    const d = tally(e), { item, person } = d.about, p = d.prop, small = Checks.plain(text).split(' ')[2];
+    const items = p.items.map(i => {
+      if (i.name !== item) return i;
+      const tasted = [...new Set([...(i.half || []), person])];
+      return tasteShare([{ ...i, tasted, who: i.who.filter(w => !tasted.includes(w.id)) }])[0];
+    });
+    const cut = splitItems(p.total, items, crew(e));
+    if (!cut.ok || !items.some(i => i.half?.includes(person))) return false;
+    Object.assign(d, { asked: null, stuck: { item, person } });
+    addPaths(e);
+    const side = addSide(e, { total: p.total, items, note: p.note, shares: cut.shares, lines: cut.lines, half: true }, `${NAME[person]} pays for a ${small} of ${item}`, true);
+    // Their answer is also their choice, but only when it doesn't cost them more than now.
+    if (cut.shares[person] <= e.shares[person]) { d.votes[person] = side.v; (side.tapped ||= []).push(person); } else delete d.votes[person];
+    setWaiting(e);
+    e.room.push({ from: 'ai', text: `${NAME[person]} says it was only a ${small} of “${item}”. That costs half of an equal share. Please choose together below.` });
+    return true;
+  }
   const you = l => list(l.map(i => who(i).replace('You', 'you')));
   function choices(e) {
     if (!open(e) || !(choosing(e) || view().end && S.me === boss(e)) || !crew(e).includes(S.me) || busy[e.id + 'shared']) return '';
@@ -311,12 +339,12 @@
     }
     const row = (v, label, sh) => { const b = backers(v); return `<button class="side" data-act="${v === 'old' && S.me === last ? 'keep' : 'vote'}" data-v="${v}" aria-pressed="${mine === v}"><b>${mine === v ? ic('tick') : ''}${esc(label)}</b><span>${amounts(sh)}</span><small>${b.length ? `Chosen by ${you(b)}` : 'Nobody chose this yet'}</small></button>`; };
     const tops = d.sides.filter(x => x.yes.length), news = tops.length ? `<p>${tops.map(x => `${list(x.yes.map(i => NAME[i]))} chose “${esc(x.label)}”.`).join(' ')}</p>` : '';
-    const two = d.stuck?.item && d.sides.filter(x => x.label.startsWith(`${NAME[d.stuck.person]} `)), gap = two?.length === 2 ? Math.abs(two[0].shares[d.stuck.person] - two[1].shares[d.stuck.person]) : 0;
+    const two = d.stuck?.item && d.sides.filter(x => x.label.startsWith(`${NAME[d.stuck.person]} `)), of = (two || []).map(x => x.shares[d.stuck.person]), gap = of.length > 1 ? Math.max(...of) - Math.min(...of) : 0;
     const done = !decide && mine != null; // what to do comes before the choices, "you are done" after them
     const next = decide ? `Your turn. You added this bill, so you decide last. Tap one to finish.`
       : mine == null ? `Tap the one you support. You can change it later.${S.me === last ? '' : ` ${NAME[last]} added this bill and decides last.`}`
       : left.filter(i => i !== S.me).length ? `You are done. Waiting for ${list(left.filter(i => i !== S.me).map(i => NAME[i]))}${S.me === last ? '. Then you decide last' : `, then ${NAME[last]} decides last`}.` : `You are done. Waiting for ${NAME[last]}, who added this bill and decides last.`;
-    return `<div class="block choose"><b>${d.stuck?.item ? `What should we do about ${esc(d.stuck.item)}?` : 'Which split do you support?'}</b>${news}${done ? '' : `<p>${next}</p>`}<div class="sides">${d.sides.map(x => row(x.v, x.label, x.shares)).join('')}${row('old', `Keep old amounts${d.stuck?.old ? ` (${d.stuck.old})` : ''}`, e.shares)}</div>${done ? `<p class="done" role="status">${next}</p>` : ''}${gap ? `<p class="small">The two sides differ by ${rs(gap, curOf(e))} for ${NAME[d.stuck.person]}.</p>` : ''}<p class="small">Nobody pays more without saying yes.</p>${S.me === d.raiser && S.me !== last ? btn('keep', 'Take it back', 'plain tiny') : ''}</div>`;
+    return `<div class="block choose"><b>${d.stuck?.item ? `What should we do about ${esc(d.stuck.item)}?` : 'Which split do you support?'}</b>${news}${done ? '' : `<p>${next}</p>`}<div class="sides">${d.sides.map(x => row(x.v, x.label, x.shares)).join('')}${row('old', `Keep old amounts${d.stuck?.old ? ` (${d.stuck.old})` : ''}`, e.shares)}</div>${done ? `<p class="done" role="status">${next}</p>` : ''}${gap ? `<p class="small">The ${of.length > 2 ? 'choices' : 'two sides'} differ by${of.length > 2 ? ' up to' : ''} ${rs(gap, curOf(e))} for ${NAME[d.stuck.person]}.</p>` : ''}<p class="small">Nobody pays more without saying yes.</p>${S.me === d.raiser && S.me !== last ? btn('keep', 'Take it back', 'plain tiny') : ''}</div>`;
   }
   // A question is for one person. A bare yes or no from someone else is not the answer.
   const BARE = /^(yes|yeah|yep|ya|no|nope|nah|ok|okay|haan?|ha|han|ji|nahi+n?|nhi|na|sahi|galat|हाँ|हां|नहीं|नही|जी|yes he did|no he didn t|yes she did|no she didn t)( (yes|no|haan?|nahi+n?|ji|yaar|bhai|bro))*$/;
@@ -332,6 +360,7 @@
     words[keyOf(e, mode)] = '';
     const d = mode === 'shared' && open(e) ? e.dispute : null;
     if (d?.asked && !d.asked.includes(S.me) && (BARE.test(Checks.plain(text)) || e.room.findLast(m => m.choices)?.choices.some(c => Checks.plain(c) === Checks.plain(text)))) { holdOn(e); save(); return render(true); }
+    if (d?.about && d.asked?.length === 1 && d.asked[0] === S.me && d.about.person === S.me && BITE.test(Checks.plain(text)) && bite(e, text)) { save(); return render(true); }
     talk(e, mode);
   }
 

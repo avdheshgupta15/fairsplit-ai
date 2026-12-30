@@ -24,7 +24,7 @@ Aman pays ₹900 for movie snacks and splits it equally, so Ravi owes ₹300.
 
 1. Ravi taps **Not all mine?** and types *"maine sirf cold drink piya tha"* (I only had a cold drink).
 2. The AI understands it and shows a new split, with the reason for each share.
-3. Ravi taps **Ask to recheck**. The AI explains Ravi's side to Aman and Sana, politely. If they don't agree, everyone sees each split with its amounts and taps the one they support. Nobody pays more without saying yes, and the person who added the bill decides last.
+3. Ravi taps **Ask to recheck**. The AI explains Ravi's side to Aman and Sana, politely. If they don't agree, everyone sees each split with its amounts and taps the one they support. Nobody pays more without saying yes, and the person who added the bill decides last. If the AI asks "Did you have popcorn?", there is a third answer, **Only a bite**: it costs half of an equal share.
 4. Aman and Sana tap **Agree**, or tell their own side.
 5. Only then does the amount change.
 6. After tapping **Agree**, each person is asked **Did this split feel fair?** Only they see their answer. If someone says no, they can tell their side again.
