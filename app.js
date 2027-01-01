@@ -60,7 +60,7 @@
   // Someone may have deleted a bill or a group, or removed you from it, while you were on another phone.
   const leaveDeleted = () => {
     const mine = gid => groups().some(g => g.id === gid && g.who.includes(S.me));
-    if (draft && !mine(draft.gid)) { draft = null; stack = stack.filter(v => !['add', 'split', 'currency'].includes(v.n)); }
+    if (draft && !mine(draft.gid)) { draft = null; stack = stack.filter(v => !(['add', 'split', 'currency'].includes(v.n) || (v.n === 'category' && !v.id))); }
     stack = stack.filter(v => (!v.id || find(v.id)) && (!v.gid || mine(v.gid)));
     if (!stack.length) stack = [{ n: 'groups' }];
   };
@@ -302,9 +302,10 @@
   const BITE = /^only a (bite|sip|little)$/, DRINK = /\b(drinks?|water|paani|juice|tea|chai|coffee|cola|coke|pepsi|sprite|soda|beer|wine|lassi|milk|shake)\b/i;
   function offerBite(e, msg) {
     const d = e.dispute, a = d.about, i = a && d.prop.items.find(x => x.name === a.item), first = c => Checks.plain(c).split(' ')[0];
-    if (!i || !['food', 'cart'].includes(e.cat) || d.asked?.length !== 1 || d.asked[0] !== a.person || !i.who.some(w => w.id !== a.person)) return;
+    const kind = /^(dining|liquor|foodother)$/.test(e.icon) ? 'food' : e.icon === 'groceries' ? 'cart' : e.cat;
+    if (!i || !['food', 'cart'].includes(kind) || d.asked?.length !== 1 || d.asked[0] !== a.person || !i.who.some(w => w.id !== a.person)) return;
     if (msg.choices?.length !== 2 || !msg.choices.every(c => BARE.test(first(c)))) return;
-    msg.choices.push(DRINK.test(i.name) ? 'Only a sip' : e.cat === 'food' ? 'Only a bite' : 'Only a little');
+    msg.choices.push(DRINK.test(i.name) ? 'Only a sip' : kind === 'food' ? 'Only a bite' : 'Only a little');
   }
   function bite(e, text) {
     const d = tally(e), { item, person } = d.about, p = d.prop, small = Checks.plain(text).split(' ')[2];
@@ -579,7 +580,7 @@
     if (!draft.title.trim()) return say('Add a name for the bill');
     if (!(draft.total > 0)) return say('Add the amount');
     if (!cut.ok) return say(cut.why);
-    const e = expense({ id: S.next++, cur: curOf(draft), gid: draft.gid || 1, title: Checks.hide(draft.title.trim()), cat: catOf(draft.title), total: draft.total, paidBy: draft.paidBy, addedBy: S.me, date: draft.date, how: draft.mode === 'had' ? 'Split by who had what' : MODES[draft.mode][1], shares: cut.shares, items: cut.card?.items || null, lines: cut.card?.lines || null });
+    const e = expense({ id: S.next++, cur: curOf(draft), gid: draft.gid || 1, title: Checks.hide(draft.title.trim()), cat: catOf(draft.title), icon: draftKind(), total: draft.total, paidBy: draft.paidBy, addedBy: S.me, date: draft.date, how: draft.mode === 'had' ? 'Split by who had what' : MODES[draft.mode][1], shares: cut.shares, items: cut.card?.items || null, lines: cut.card?.lines || null });
     S.expenses.unshift(e); log('added', e); draft = null; save();
     stack = [{ n: 'groups' }, { n: 'group', gid: e.gid }]; say('Bill added');
   }
@@ -739,6 +740,8 @@
     bulb: '<path d="M9 17c0-3-3-4-3-8a6 6 0 0112 0c0 4-3 5-3 8zM10 21h4"/>', wifi: '<path d="M3 9c5-5 13-5 18 0M6.500 13c3-3 8-3 11 0M12 18h.01"/>', cart: '<path d="M3 4h3l2 11h10l2-8H7"/><circle cx="9.500" cy="19" r="1.500"/><circle cx="16.500" cy="19" r="1.500"/>',
     food: '<path d="M7 3v18M4 3v5a3 3 0 006 0V3M17 21v-7h-3V8c0-3 1-5 3-5z"/>', home: '<path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6"/>', mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>', send: '<path d="M4 12l16-8-6 16-3-7z"/>', stop: '<rect x="7" y="7" width="10" height="10" fill="currentColor"/>', cam: '<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3.500"/>',
   };
+  const OLD = { food: 'dining', cart: 'groceries', bulb: 'electricity', wifi: 'internet' };
+  const kindOf = e => e.icon || OLD[e.cat] || 'general', draftKind = () => draft.icon || Cats.guess(draft.title);
   const ic = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
   const face = (id, s = '') => id === 'ai' ? `<span class="face ai ${s}" aria-hidden="true">${ic('ai')}</span>` : `<span class="face ${id === 's' ? 's_' : FIRST.includes(id) ? id : 'x' + IDS.indexOf(id) % 5} ${s}" aria-hidden="true">${esc([...(NAME[id] || '?')][0].toUpperCase())}</span>`;
   const btn = (act, label, cls = '', data = '') => `<button class="btn ${cls}" data-act="${act}" ${data}>${label}</button>`;
@@ -757,7 +760,7 @@
   }
   const row = (e, sub) => {
     const back = e.paidBy === S.me, n = back ? IDS.reduce((t, i) => t + leftOf(e, i), 0) : leftOf(e, S.me), took = n < 0 !== back;
-    return `<button class="row" data-act="open" data-id="${e.id}"><span class="pic">${ic(e.cat)}</span><span class="mid"><div>${esc(e.title)}</div><small>${sub || `${who(e.paidBy)} paid ${rs(e.total, curOf(e))}`}</small> ${status(e)}</span>${n === 0 ? `<span class="end">${back ? 'all paid back' : e.shares[S.me] ? 'you paid' : 'nothing to pay'}</span>` : `<span class="end ${took ? 'get' : 'owe'}"><span>${n < 0 ? (back ? 'you owe' : 'you get back') : back ? 'you lent' : 'you owe'}</span><b>${rs(Math.abs(n), curOf(e))}</b></span>`}</button>`;
+    return `<button class="row" data-act="open" data-id="${e.id}">${Cats.pic(kindOf(e))}<span class="mid"><div>${esc(e.title)}</div><small>${sub || `${who(e.paidBy)} paid ${rs(e.total, curOf(e))}`}</small> ${status(e)}</span>${n === 0 ? `<span class="end">${back ? 'all paid back' : e.shares[S.me] ? 'you paid' : 'nothing to pay'}</span>` : `<span class="end ${took ? 'get' : 'owe'}"><span>${n < 0 ? (back ? 'you owe' : 'you get back') : back ? 'you lent' : 'you owe'}</span><b>${rs(Math.abs(n), curOf(e))}</b></span>`}</button>`;
   };
   const searchBtn = `<button class="round" data-act="go" data-v="search" aria-label="Search">${ic('search')}</button>`;
 
@@ -784,6 +787,10 @@
   }
   const reason = (lines, e) => (lines || []).map(l => `${esc(l.item)} ${rs(l.amount, curOf(e))}${l.half ? ' (tasted, half share)' : l.with.length > 1 ? ` (${l.with.length} people)` : ''}`).join('<br>') || 'Had nothing here';
 
+  const kinds = v => {
+    const now = v.id ? kindOf(find(v.id)) : draftKind();
+    return Cats.search(v.kq).map(([g, l]) => `<h2 class="part-h">${g}</h2>${l.map(c => `<button class="row line" data-act="setcat" data-v="${c.id}" aria-pressed="${c.id === now}">${Cats.pic(c.id)}<span class="mid">${c.name}</span>${c.id === now ? `<span class="get">${ic('tick')}</span>` : ''}</button>`).join('')}`).join('') || '<p class="soft" style="margin-top:20px">No category with that name.</p>';
+  };
   const SCREENS = {
     friends: () => { const b = myBills(); return top(searchBtn, '<span class="sr">Friends</span>', btn('go', 'Add friends', 'pill', 'data-v="newfriend"')) + `<div class="scroll nav">${headline()}${known().map(i => friendRow(i, b, true)).join('')}</div>` + nav('friends'); },
     newfriend: v => { const on = v.pick || []; return top(`<button class="round" data-act="back" aria-label="Close">${ic('x')}</button>`, v.gid ? 'Add group members' : 'Add friends') + `<div class="scroll ${on.length ? 'roomy' : ''}"><label class="seek">${ic('search')}<input type="search" data-in="cq" aria-label="Search contacts" autocomplete="off" value="${esc(v.cq || '')}"></label>${v.oops ? `<p class="err" role="alert">${v.oops}</p>` : ''}
@@ -825,7 +832,7 @@
     },
     ai: () => {
       const mine = waitingForMe(), all = myBills().filter(e => crew(e).includes(S.me)), rest = all.filter(e => open(e) && !mine.includes(e)), done = all.filter(e => e.dispute && !open(e));
-      const part = (t, a, sub) => a.length ? `<h2 class="h sub">${t}</h2>${a.map(e => `<button class="row" data-act="chat" data-id="${e.id}" data-tab="shared"><span class="pic">${ic(e.cat)}</span><span class="mid"><div>${esc(e.title)}</div><small>${sub(e)}</small></span>${status(e)}</button>`).join('')}` : '';
+      const part = (t, a, sub) => a.length ? `<h2 class="h sub">${t}</h2>${a.map(e => `<button class="row" data-act="chat" data-id="${e.id}" data-tab="shared">${Cats.pic(kindOf(e))}<span class="mid"><div>${esc(e.title)}</div><small>${sub(e)}</small></span>${status(e)}</button>`).join('')}` : '';
       const by = e => `Raised by ${who(e.dispute.raiser).replace('You', 'you')} · ${rs(e.total, curOf(e))}`;
       return top(backBtn, 'FairSplit<small>Who had what, settled fairly</small>') + `<div class="scroll nav"><p class="soft">Bills that people asked to recheck, one chat for each. The AI explains each side. Only people can change an amount.</p>${mine.length + rest.length + done.length ? '' : '<p style="margin-top:24px">Nothing to recheck. If a share looks wrong, open the bill and tap “Not all mine?”</p>'}${part('Needs your answer', mine, by)}${part('Waiting for others', rest, e => 'Waiting for ' + list(e.dispute.waiting.map(i => NAME[i])))}${part('Finished', done, by)}</div>` + nav('ai');
     },
@@ -833,7 +840,7 @@
       const live = find(l.exp), e = live || (S.trash || []).find(x => x.id === l.exp);
       if (!e || !groupOf(e).who.includes(S.me)) return '';
       const back = e.paidBy === S.me, n = back ? e.total - e.shares[S.me] : e.shares[S.me], money = /^(added|deleted)$/.test(l.what) && n ? `<div class="${back ? 'get' : 'owe'}">${l.what === 'deleted' ? '<s>' : ''}${back ? 'You get back' : 'You owe'} ${rs(n, curOf(e))}${l.what === 'deleted' ? '</s>' : ''}</div>` : '';
-      const text = `<span class="pic">${ic(e.cat)}${face(l.who, 'pin')}</span><span class="mid"><div><b>${who(l.who)}</b> ${l.what} <b>“${esc(e.title)}”</b> in <b>“${esc(groupOf(e).name)}”</b></div>${money}<small>${when(l.at)}</small></span>`;
+      const text = `${Cats.pic(kindOf(e), face(l.who, 'pin'))}<span class="mid"><div><b>${who(l.who)}</b> ${l.what} <b>“${esc(e.title)}”</b> in <b>“${esc(groupOf(e).name)}”</b></div>${money}<small>${when(l.at)}</small></span>`;
       return live ? `<button class="row act" data-act="open" data-id="${e.id}">${text}</button>` : `<div class="row act">${text}${l.what === 'deleted' && e.addedBy === S.me ? btn('restore', 'Bring back', 'plain tiny', `data-id="${e.id}"`) : ''}</div>`;
     }).join('')}</div>` + nav('activity'),
     account: () => {
@@ -861,7 +868,7 @@
       const bin = e.addedBy === m ? `<button class="round" data-act="ask" aria-label="Delete this expense">${ic('bin')}</button>` : '';
       const stopped = v.sure && whyKeep(e);
       const sure = !v.sure ? '' : `<div class="block sure" role="alert"><p>${stopped || `Delete “${esc(e.title)}”? It goes away for everyone in ${esc(groupOf(e).name)}. You can bring it back from Activity.`}</p><div class="btns">${stopped ? btn('ask', 'OK', 'plain') : btn('delete', 'Delete', 'del', `data-id="${e.id}"`) + btn('ask', 'Keep it', 'plain')}</div></div>`;
-      return top(backBtn, 'Details', `<span class="two">${bin}${pen}</span>`) + `<div class="scroll nav">${sure}${pay}<div class="exp"><span class="pic">${ic(e.cat)}</span><div><h2>${esc(e.title)}</h2><strong>${rs(e.total, curOf(e))}</strong><br><small>Added by ${who(e.addedBy).replace('You', 'you')} on ${when(e.date)} · ${e.how}</small></div></div>
+      return top(backBtn, 'Details', `<span class="two">${bin}${pen}</span>`) + `<div class="scroll nav">${sure}${pay}<div class="exp"><button class="catbtn" data-act="cat" data-id="${e.id}" aria-label="Category: ${Cats.get(kindOf(e)).name}. Change">${Cats.pic(kindOf(e))}</button><div><h2>${esc(e.title)}</h2><strong>${rs(e.total, curOf(e))}</strong><br><small>Added by ${who(e.addedBy).replace('You', 'you')} on ${when(e.date)} · ${e.how}</small></div></div>
       ${d ? `<div class="block">${status(e)}<p style="margin-top:8px">${e.dispute.waiting.includes(m) ? `${NAME[e.dispute.raiser]} asked to recheck this bill. Your answer is needed.` : `Waiting for ${list(e.dispute.waiting.map(i => NAME[i])) || 'an answer'}.`} The old amounts stay until people agree.</p><div class="btns">${btn('chat', 'See both sides', 'ai', `data-id="${e.id}" data-tab="shared"`)}</div></div>` : ''}
       <div class="block"><div style="display:flex;gap:14px;align-items:center">${face(e.paidBy)}<span>${who(e.paidBy)} paid ${rs(e.total, curOf(e))}</span></div><div class="tree">${crew(e).map(i => `<div>${face(i, 's')}<span class="${i === m ? '' : 'soft'}">${owing(i)}${e.paid?.[i] ? (leftOf(e, i) > 0 ? ' <span class="chip">Partly paid</span>' : leftOf(e, i) ? '' : ' <span class="chip ok">Paid</span>') : e.accepted.includes(i) ? ' <span class="chip ok">Accepted</span>' : ''}${e.lines ? `<span class="why">${reason(e.lines[i], e)}</span>` : ''}</span></div>`).join('')}</div>
       ${crew(e).includes(m) ? '' : '<p class="small" style="margin-top:14px">You joined the group later, so you are not on this bill.</p>'}<div class="btns" ${crew(e).includes(m) ? '' : 'hidden'}>${!payer && !d ? (e.accepted.includes(m) || left <= 0 ? '' : btn('accept', `Accept ${rs(e.shares[m], curOf(e))}`, 'go', `data-id="${e.id}"`)) + btn('chat', 'Not all mine?', '', `data-id="${e.id}" data-tab="private" data-say="1"`) : ''}${btn('chat', ic('ai') + (myTalk(e).length ? 'Resume private chat' : 'Ask FairSplit'), 'plain', `data-id="${e.id}" data-tab="private"`)}</div></div>
@@ -875,8 +882,9 @@
       <div class="sees"><span>${sh ? 'Everyone on this bill can see this' : 'Only you and FairSplit can see this'}</span>${allBills(e)}</div>
       <div class="scroll chat" aria-live="polite">${sh ? (msgs.length ? '' : '<p class="sys">Nothing to recheck on this bill. This chat opens for everyone when someone asks.</p>') : `<div class="msg ai"><small>FairSplit</small><div class="bub">${hello}</div></div>${msgs.length || v.say ? '' : `<div class="picks">${starts.map(t => `<button data-act="pick" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>`}`}${bubbles(e, msgs, v.tab)}${sh ? choices(e) + (choosing(e) || view().end ? '' : fair(e)) : ''}${waiting(key)}</div>${sh && !d ? '' : write(key, sh ? 'Tell your side…' : 'Type in any language…')}`;
     },
-    add: () => top(`<button class="round" data-act="back" aria-label="Close">${ic('x')}</button>`, 'Add an expense', `<button class="round go" data-act="save" aria-label="Save">${ic('tick')}</button>`) + `<div class="scroll"><p style="padding-bottom:40px">With <b>you</b> and: ${shareable().length > 1 ? `<select data-act="ingroup" aria-label="Group">${shareable().map(g => `<option value="${g.id}" ${g.id === (draft.gid || 1) ? 'selected' : ''}>All of ${esc(g.name)}</option>`).join('')}</select>` : `<span class="chip no" style="font-size:15px">All of ${esc(groupOf(draft).name)}</span>`}</p><div class="field"><span class="pic" style="width:48px;height:48px">${ic(catOf(draft.title))}</span><input data-in="title" aria-label="What was it for?" placeholder="Enter a description" maxlength="60" value="${esc(draft.title)}"></div><div class="field"><button class="sq" data-act="go" data-v="currency" aria-label="Currency: ${CURRENCIES[curOf(draft)][1]}. Change">${CURRENCIES[curOf(draft)][0].trim()}</button><input class="amt" data-in="total" aria-label="Amount" inputmode="decimal" placeholder="0.00" value="${draft.total ? draft.total / 100 : ''}"></div>
+    add: () => top(`<button class="round" data-act="back" aria-label="Close">${ic('x')}</button>`, 'Add an expense', `<button class="round go" data-act="save" aria-label="Save">${ic('tick')}</button>`) + `<div class="scroll"><p style="padding-bottom:40px">With <b>you</b> and: ${shareable().length > 1 ? `<select data-act="ingroup" aria-label="Group">${shareable().map(g => `<option value="${g.id}" ${g.id === (draft.gid || 1) ? 'selected' : ''}>All of ${esc(g.name)}</option>`).join('')}</select>` : `<span class="chip no" style="font-size:15px">All of ${esc(groupOf(draft).name)}</span>`}</p><div class="field"><button class="catbtn low" data-act="cat" aria-label="Category: ${Cats.get(draftKind()).name}. Change">${Cats.pic(draftKind())}</button><input data-in="title" aria-label="What was it for?" placeholder="Enter a description" maxlength="60" value="${esc(draft.title)}"></div><div class="field"><button class="sq" data-act="go" data-v="currency" aria-label="Currency: ${CURRENCIES[curOf(draft)][1]}. Change">${CURRENCIES[curOf(draft)][0].trim()}</button><input class="amt" data-in="total" aria-label="Amount" inputmode="decimal" placeholder="0.00" value="${draft.total ? draft.total / 100 : ''}"></div>
       <p class="mid-text" style="margin-top:22px"><button class="btn plain say" style="border-radius:8px" data-act="go" data-v="split">Paid by ${who(draft.paidBy).replace('You', 'you')} and ${draft.mode === 'had' ? 'split by who had what' : MODES[draft.mode][1].toLowerCase()}</button></p><p class="mid-text small" style="margin:26px 0 10px">Did people have different things?</p><p class="mid-text"><button class="btn ai" data-act="had">${ic('ai')}Tell FairSplit who had what</button></p></div>`,
+    category: v => top(`<button class="round" data-act="back" aria-label="Close">${ic('x')}</button>`, 'Category') + `<div class="scroll"><label class="seek">${ic('search')}<input type="search" data-in="kq" aria-label="Search categories" autocomplete="off" value="${esc(v.kq || '')}"></label><div id="kinds" aria-live="polite">${kinds(v)}</div></div>`,
     currency: () => top(`<button class="round" data-act="back" aria-label="Close">${ic('x')}</button>`, 'Choose currency') + `<div class="scroll"><p class="small" style="margin-bottom:8px">This is only for this bill. Nothing is converted.</p>${Object.entries(CURRENCIES).map(([c, [sign, name]]) => `<button class="row" data-act="currency" data-v="${c}" aria-pressed="${c === curOf(draft)}"><span class="sq coin">${sign.trim()}</span><span class="mid"><div>${name}</div><small>${c}</small></span>${c === curOf(draft) ? `<span class="get">${ic('tick')}</span>` : ''}</button>`).join('')}</div>`,
     split: () => {
       const m = MODES[draft.mode], had = draft.mode === 'had', cut = draftSplit();
@@ -975,6 +983,11 @@
       if (groupOf({ gid }).who.length < 2) return say('Add members first, then add a bill.');
       draft = newDraft(gid); go({ n: 'add' }); }, save: saveBill, had: () => { draft.mode = 'had'; go({ n: 'split' }); }, mode: d => { draft.mode = d.v; render(); },
     currency: d => { draft.cur = d.v; back(); },
+    cat: d => go(d.id ? { n: 'category', id: +d.id } : { n: 'category' }),
+    setcat: d => { // only the picture changes: amounts, shares and answers stay as they are
+      const e = find(view().id);
+      if (!e) draft.icon = d.v; else if (kindOf(e) !== d.v) { e.icon = d.v; log('changed the category of', e); save(); }
+      back(); },
     tick: d => { draft.values.equal[d.v] = draft.values.equal[d.v] ? 0 : 1; render(); },
     sum: () => { go({ n: 'summary' }); sumUp(); }, resum: () => sumUp(),
     ask: () => { view().sure = !view().sure; view().pen = ''; render(); if (view().sure) $('.scroll').scrollTop = 0; },
@@ -1020,7 +1033,8 @@
     if (k === 'gname') view().gname = t.value;
     if (k === 'q') { view().q = t.value; $('#hits').innerHTML = hits(t.value); }
     if (k === 'part') view().part = t.value;
-    if (k === 'title') draft.title = t.value;
+    if (k === 'title') { draft.title = t.value; $('.catbtn').innerHTML = Cats.pic(draftKind()); $('.catbtn').setAttribute('aria-label', `Category: ${Cats.get(draftKind()).name}. Change`); }
+    if (k === 'kq') { view().kq = t.value; $('#kinds').innerHTML = kinds(view()); }
     if (k === 'total') draft.total = Math.max(0, paise(t.value.replace(/[^\d.]/g, '')) || 0);
     if (k === 'val') { draft.values[draft.mode][t.dataset.v] = t.value; const cut = draftSplit(); $('#foot').innerHTML = cut.ok ? foot(cut) : `<span class="soft">${cut.why}</span>`; }
   });

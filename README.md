@@ -96,6 +96,7 @@ No build step and no packages to install.
 |---|---|
 | `index.html`, `style.css`, `app.js` | The screens |
 | `money.js` | All the sums, in whole paise or cents |
+| `categories.js` | Bill categories and their icons |
 | `checks.js` | Checks on the AI's answer, and hiding of private numbers |
 | `lib/prompt.js` | The AI's rules and the exact shape of its answers |
 | `api/ai.js` | The only file that talks to OpenAI |
